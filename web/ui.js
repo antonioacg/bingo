@@ -1,5 +1,5 @@
 // Peças comuns às telas.
-import { call } from "./engine.js";
+import { call, expiry, pass } from "./engine.js";
 
 export const $ = (s, root = document) => root.querySelector(s);
 
@@ -64,8 +64,9 @@ export function invitePanel(url, number, native) {
   };
   return h("div.stack", {},
     h("div.invite", {}, qr(url), h("div.stack", {},
-      number && h("p", {}, "Número da sala", h("strong.number", {}, spaced(number))),
-      h("p", {}, "Entra pelo navegador, só com o nome."))),
+      number && !pass(url) && h("p", {}, "Número da sala", h("strong.number", {}, spaced(number))),
+      h("p", {}, "Entra pelo navegador, só com o nome."),
+      pass(url) && h("p", {}, `O convite vale até ${new Date(expiry(url)).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.`))),
     h("div.row", {},
       // Abre o WhatsApp do aparelho sem passar o link por nenhum site.
       native ? h("button.go", { onclick: () => native("share", { text }) }, "Mandar convite")

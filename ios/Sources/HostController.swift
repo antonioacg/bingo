@@ -5,6 +5,7 @@ import WebKit
 final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
     private var web: WKWebView!
     private let speaker = Speaker()
+    private lazy var sockets = Sockets { [weak self] id, text in self?.tell(["socket": ["id": id, "d": text as Any? ?? NSNull()]]) }
     private lazy var tv = TVPanel(in: view)
     private lazy var camera = CardCamera(from: self)
 
@@ -54,6 +55,9 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
         case "server": return (Bundle.main.object(forInfoDictionaryKey: "BingoServer") as? String ?? "", nil)
         case "load": return (Store.load(body["key"] as? String ?? "") ?? NSNull(), nil)
         case "save": Store.save(body["key"] as? String ?? "", body["value"] as? String ?? "")
+        case "socket": sockets.open(body["id"] as? Int ?? 0, body["url"] as? String ?? "", token: body["token"] as? String ?? "")
+        case "socket_send": sockets.send(body["id"] as? Int ?? 0, body["d"] as? String ?? "")
+        case "socket_close": sockets.close(body["id"] as? Int ?? 0)
         case "say": speaker.say(body["name"] as? String ?? "", now: body["now"] as? Bool ?? false)
         case "hush": speaker.hush()
         case "cast": Caster.shared.pick()

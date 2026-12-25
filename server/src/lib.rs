@@ -5,7 +5,7 @@
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Path, State, WebSocketUpgrade, ws::{Message, WebSocket}},
-    http::{HeaderName, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -15,7 +15,7 @@ use futures_util::{SinkExt, StreamExt};
 use hyper_util::{rt::{TokioIo, TokioTimer}, service::TowerToHyperService};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::{Duration, SystemTime}};
 use tokio::{net::TcpListener, sync::{Semaphore, mpsc}, time::timeout};
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
@@ -32,6 +32,7 @@ const MAX_SOCKETS: usize = 1_000;
 const MAX_CONNECTIONS: usize = 1_500;
 /// Tempo para uma mensagem sair; depois disso a conexão está parada.
 const STUCK: Duration = Duration::from_secs(10);
+const FOREVER: Duration = Duration::from_secs(365 * 86_400);
 const SILENT: Duration = Duration::from_secs(20);
 /// Balde de fichas por conexão.
 const PER_SECOND: f64 = 60.0;
@@ -124,14 +125,30 @@ fn app(web: PathBuf) -> Router {
         .with_state(Rooms::default())
 }
 
-async fn room(Path(id): Path<String>, State(rooms): State<Rooms>, ws: WebSocketUpgrade) -> Response {
+/// Quanto falta para vencer o passe com que esta conexão entrou, ou muito tempo se não há passe.
+///
+/// Quem confere a assinatura é a entrada, antes daqui. Aqui o prazo só serve para encerrar a
+/// conexão que já estava aberta quando ele acaba, então mentir nele não dá nada a ninguém.
+fn time_left(headers: &HeaderMap) -> Duration {
+    let get = |k| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let cookie = get(header::COOKIE).split(';').find_map(|c| c.trim().strip_prefix("bingo_guest="));
+    let left = || {
+        let pass = get(header::AUTHORIZATION).strip_prefix("Bearer ").or(cookie)?;
+        let claims: Value = serde_json::from_slice(&B64.decode(pass.split('.').nth(1)?).ok()?).ok()?;
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        Some(Duration::from_secs(claims["exp"].as_u64()?).saturating_sub(now))
+    };
+    left().unwrap_or(FOREVER).min(FOREVER)
+}
+
+async fn room(Path(id): Path<String>, State(rooms): State<Rooms>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let Ok(open) = SOCKETS.try_acquire() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     ws.max_message_size(MAX_FRAME).read_buffer_size(4096).on_upgrade(move |s| async move {
         let _open = open;
-        let _ = serve(s, id, rooms).await;
+        let _ = serve(s, id, rooms, time_left(&headers)).await;
     })
 }
 
@@ -223,7 +240,8 @@ fn authenticate(text: &str, nonce: &str, room: &str) -> Option<String> {
     Some(h[..12].iter().map(|b| format!("{b:02x}")).collect())
 }
 
-async fn serve(ws: WebSocket, room: String, rooms: Rooms) -> Option<()> {
+async fn serve(ws: WebSocket, room: String, rooms: Rooms, left: Duration) -> Option<()> {
+    let end = tokio::time::Instant::now() + left;
     let (mut sink, mut stream) = ws.split();
     let mut nonce = [0u8; 24];
     getrandom::fill(&mut nonce).ok()?;
@@ -253,6 +271,7 @@ async fn serve(ws: WebSocket, room: String, rooms: Rooms) -> Option<()> {
         let m = tokio::select! {
             m = timeout(SILENT, stream.next()) => m,
             _ = &mut writer => break,
+            _ = tokio::time::sleep_until(end) => break,
         };
         let Ok(Some(Ok(m))) = m else { break };
         let now = tokio::time::Instant::now();

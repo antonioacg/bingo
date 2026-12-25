@@ -65,7 +65,8 @@ impl Room {
     }
     pub fn parse(link: &str) -> Option<Room> {
         let frag = link.rsplit('#').next()?;
-        let mut p = frag.split('.');
+        // Depois do `?` vem o passe com prazo, que é da entrada do servidor e não da sala.
+        let mut p = frag.split('?').next()?.split('.');
         if p.next()? != "1" {
             return None;
         }

@@ -5,7 +5,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::{net::TcpStream, time::timeout};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::{Message, client::IntoClientRequest}};
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const ROOM: &str = "0123456789abcdef0123456789abcdef";
@@ -26,11 +26,18 @@ async fn send(ws: &mut Ws, v: Value) {
     ws.send(Message::Text(v.to_string().into())).await.unwrap();
 }
 async fn open(addr: &str, room: &str, key: u8, signed_room: &str) -> (Ws, Option<Value>) {
+    open_with(addr, room, key, signed_room, None).await
+}
+async fn open_with(addr: &str, room: &str, key: u8, signed_room: &str, header: Option<(&'static str, String)>) -> (Ws, Option<Value>) {
     // Pouco espaço para receber, para o teste de quem não lê.
     let tcp = tokio::net::TcpSocket::new_v4().unwrap();
     tcp.set_recv_buffer_size(16 * 1024).unwrap();
+    let mut request = format!("ws://{addr}/room/{room}").into_client_request().unwrap();
+    if let Some((k, v)) = header {
+        request.headers_mut().insert(k, v.parse().unwrap());
+    }
     let tcp = MaybeTlsStream::Plain(tcp.connect(addr.parse().unwrap()).await.unwrap());
-    let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://{addr}/room/{room}"), tcp).await.unwrap();
+    let (mut ws, _) = tokio_tungstenite::client_async(request, tcp).await.unwrap();
     let n = next(&mut ws).await.unwrap()["n"].as_str().unwrap().to_string();
     let sk = SigningKey::from_bytes(&[key; 32]);
     let sig = sk.sign(format!("bingo/relay\n{n}\n{signed_room}").as_bytes());
@@ -191,4 +198,29 @@ async fn quem_nao_le_e_desligado_e_os_outros_seguem() {
         }
     });
     left.await.expect("a conexão parada continuou na sala");
+}
+
+#[tokio::test]
+async fn conexao_acaba_no_prazo_do_passe() {
+    let addr = start().await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let pass = |exp: u64| format!("e30.{}.x", B64.encode(json!({"aud": "bingo", "exp": exp}).to_string()));
+    let (mut host, _) = open(&addr, ROOM, 1, ROOM).await;
+    for (key, header) in [(2, ("authorization", format!("Bearer {}", pass(now + 3)))), (3, ("cookie", format!("a=b; bingo_guest={}", pass(now + 3))))] {
+        let (_ws, ready) = open_with(&addr, ROOM, key, ROOM, Some(header)).await;
+        assert_eq!(ready.unwrap()["t"], "ready");
+        let id = next(&mut host).await.unwrap()["id"].clone();
+        std::mem::forget(_ws);
+        // Só ela cai; o anfitrião, sem passe, continua.
+        let left = timeout(Duration::from_secs(5), next(&mut host)).await;
+        assert_eq!(left.unwrap().unwrap(), json!({"t": "leave", "id": id}));
+        if key == 2 {
+            assert!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() >= now + 2);
+        }
+    }
+    // Vencido ou sem sentido: não segura a conexão, nem derruba quem vem sem passe.
+    for bad in ["Bearer x", "Bearer a.b.c", "Bearer"] {
+        let (_, ready) = open_with(&addr, ROOM, 4, ROOM, Some(("authorization", bad.into()))).await;
+        assert_eq!(ready.unwrap()["t"], "ready");
+    }
 }

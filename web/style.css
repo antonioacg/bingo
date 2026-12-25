@@ -99,7 +99,7 @@ dialog::backdrop { background: #050d18cc; }
 .tv.open .headline { margin-right: 4.2em; }
 .tv.open .m90 { align-content: end; } .tv.open .m90 i { padding: .2em 0; }
 .tv .side { display: flex; align-items: center; justify-content: space-between; font-size: 1.7em; color: var(--soft); }
-.tv.wait { grid-template: 1fr auto / 1fr 24em; align-items: center; } .tv.wait strong { display: block; font-size: 5.6em; line-height: 1.2; color: var(--go); font-variant-numeric: tabular-nums; } .tv.wait h1 { font-size: 7em; } .tv.wait p { font-size: 2.2em; }
+.tv.wait { grid-template: 1fr auto / 1fr 24em; align-items: center; } .tv.dense { grid-template-columns: 1fr 41em; } .tv.wait strong { display: block; font-size: 5.6em; line-height: 1.2; color: var(--go); font-variant-numeric: tabular-nums; } .tv.wait h1 { font-size: 7em; } .tv.wait p { font-size: 2.2em; }
 
 @media print {
   @page { size: A4; margin: 10mm; }

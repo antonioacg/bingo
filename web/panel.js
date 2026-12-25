@@ -1,4 +1,5 @@
 // O painel da TV. Serve à página do receiver e à imagem que o iPhone gera.
+import { pass } from "./engine.js";
 import { LETTERS, ball, colorOf, h, headline, qr, spaced } from "./ui.js";
 
 export function board(game, make = (n, on) => h(`i${on ? ".on" : ""}`, {}, String(n))) {
@@ -17,24 +18,27 @@ export function board(game, make = (n, on) => h(`i${on ? ".on" : ""}`, {}, Strin
 
 export function panel(view, invite) {
   const { game } = view;
+  const number = !pass(invite) && view.number;
   const site = invite?.split("//")[1].split("/")[0];
   if (!game || (!game.drawn.length && !game.over)) {
-    return h("div.tv.wait", {},
+    return h(`div.tv.wait${pass(invite) ? ".dense" : ""}`, {},
       h("div", {}, h("h1", {}, "Bingo"), h("p", {}, invite ? "Aponte a câmera do celular para entrar na sala." : "A partida já vai começar."),
-        invite && view.number && h("p", { style: "margin-top:1.2em" }, `Ou abra ${site} e digite`), invite && view.number && h("strong", {}, spaced(view.number))),
+        invite && number && h("p", { style: "margin-top:1.2em" }, `Ou abra ${site} e digite`), invite && number && h("strong", {}, spaced(number))),
       invite ? h("div", { style: "width:100%" }, qr(invite)) : h("div"),
       h("p", { style: "grid-column:1/-1" }, headline(game)));
   }
   const last = game.drawn.slice(-7).reverse();
+  // Com passe o QR Code tem quadradinhos demais para ler pequeno; aí quem convida é o celular de alguém.
+  const corner = invite && !pass(invite);
   const people = view.people?.filter((p) => p.role === "guest" && p.link.path !== "off").length;
-  return h(`div.tv${invite ? ".open" : ""}`, {},
+  return h(`div.tv${corner ? ".open" : ""}`, {},
     h(`div.headline${game.check?.ok ? ".won" : ""}`, {}, headline(game)),
     h("div.spot", {}, last.length ? ball(game.mode, last[0], "huge") : null),
     board(game),
     h("div.last", {}, last.slice(1, 6).map((n) => ball(game.mode, n))),
     h("div.side", {}, h("span", {}, `${game.drawn.length} de ${game.mode} bolas`),
-      h("span", {}, view.number ? `Sala ${spaced(view.number)}` : people ? `${people} na sala` : ""),
+      h("span", {}, number ? `Sala ${spaced(number)}` : people ? `${people} na sala` : ""),
       h("span", {}, game.auto && !game.paused ? `Uma bola a cada ${game.interval} s` : "")),
     // Quem chega no meio também entra.
-    invite && h("div.join", {}, qr(invite)));
+    corner && h("div.join", {}, qr(invite)));
 }

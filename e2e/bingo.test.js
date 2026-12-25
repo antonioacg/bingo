@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import { after, before, test } from "node:test";
 import { chromium, webkit } from "playwright";
 
@@ -354,5 +356,115 @@ test("um convidado fica de fora de uma partida e volta na seguinte", { timeout: 
   await line.waitFor();
   assert.equal(await line.filter({ hasText: "de fora" }).count(), 0);
   assert.deepEqual(all.flatMap((p) => p.errors), []);
+  await server.stop();
+});
+
+/** Um passe com o tamanho do verdadeiro. A assinatura quem confere é a entrada, aqui de mentira. */
+const ticket = (seconds) => ["{\"alg\":\"ES256\"}", JSON.stringify({ aud: "bingo", exp: Math.floor(Date.now() / 1000) + seconds })].map((x) => Buffer.from(x).toString("base64url")).join(".") + "." + "s".repeat(86);
+
+/** Imita a entrada do homelab: tudo pede passe, no cookie ou no cabeçalho, menos `/enter`, que troca um pelo outro. */
+async function gate(port) {
+  const known = (req) => {
+    const t = req.headers.authorization?.replace("Bearer ", "") ?? req.headers.cookie?.match(/bingo_guest=([^;]+)/)?.[1];
+    return !!t?.endsWith("s".repeat(86)) && JSON.parse(Buffer.from(t.split(".")[1], "base64url")).exp * 1000 > Date.now();
+  };
+  const enter = `<script>document.cookie = "bingo_guest=" + location.hash.split("?t=")[1] + "; path=/"; location.replace("/" + location.hash);</script>`;
+  const door = http.createServer((req, res) => {
+    if (req.url === "/enter") return res.writeHead(200, { "content-type": "text/html" }).end(enter);
+    if (!known(req)) return res.writeHead(401, { "content-type": "text/html" }).end("Barrado");
+    req.pipe(http.request({ port, path: req.url, method: req.method, headers: req.headers }, (r) => r.pipe(res.writeHead(r.statusCode, r.headers))));
+  });
+  door.on("upgrade", (req, client, head) => {
+    client.on("error", () => {});
+    if (!known(req)) return client.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+    const up = net.connect(port, "127.0.0.1", () => {
+      up.write(`GET ${req.url} HTTP/1.1\r\n${Object.entries(req.headers).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n`);
+      up.write(head);
+      client.pipe(up).pipe(client);
+    });
+    up.on("error", () => {});
+  });
+  await new Promise((ok) => door.listen(0, "127.0.0.1", ok));
+  return `http://127.0.0.1:${door.address().port}`;
+}
+
+/** O que o app do iPhone oferece à página, com o WebSocket nativo que manda o cabeçalho. */
+async function app(p, server) {
+  const open = new Map(), kept = {};
+  await p.context().exposeFunction("device", ({ cmd, ...a }) => {
+    if (cmd === "server") return server;
+    if (cmd === "load") return kept[a.key] ?? null;
+    if (cmd === "save") kept[a.key] = a.value;
+    if (cmd === "socket_send") open.get(a.id)?.send(a.d);
+    if (cmd === "socket_close") open.get(a.id)?.close();
+    if (cmd !== "socket") return null;
+    const ws = new WebSocket(a.url, { headers: { Authorization: `Bearer ${a.token}` } });
+    open.set(a.id, ws);
+    const tell = (d) => p.evaluate((socket) => window.native({ socket }), { id: a.id, d }).catch(() => {});
+    ws.onmessage = (e) => tell(e.data);
+    ws.onclose = () => tell(null);
+    ws.onerror = () => {};
+    return null;
+  });
+  await p.context().addInitScript(() => (window.webkit = { messageHandlers: { bingo: { postMessage: (m) => window.device(m) } } }));
+}
+
+test("com o passe os convidados entram, e no fim do prazo caem", { timeout: 60_000 }, async () => {
+  const server = await serve();
+  const door = await gate(server.port);
+  const host = await page("chromium", "about:blank", { rtc: false });
+  await app(host, server.url);
+  await host.goto(`${server.url}/host.html`);
+  await press(button(host, "Sala"));
+  await host.getByText("Ligado", { exact: true }).waitFor();
+  assert.equal(await host.locator(".number").count(), 1);
+
+  // O anfitrião cola o passe e os convites passam a levá-lo.
+  const pass = ticket(16);
+  await host.getByLabel("Endereço do orquestrador").fill(`${door}/enter#?t=${pass}`);
+  await press(button(host, "Salvar endereço"));
+  await host.getByText("O convite vale até").waitFor();
+  await host.getByText("Ligado", { exact: true }).waitFor();
+  // De fora, o número sozinho não passa pela entrada: não aparece.
+  assert.equal(await host.locator(".number").count(), 0);
+  const link = `${door}/enter#${await host.evaluate(async () => (await import("./engine.js")).call("view").fragment)}?t=${pass}`;
+
+  const stranger = await page("webkit", `${door}/${link.slice(link.indexOf("#")).split("?")[0]}`, { rtc: false });
+  await stranger.getByText("Barrado").waitFor();
+  const bia = await page("webkit", link, { rtc: false });
+  await bia.getByLabel("Seu nome").fill("Bia");
+  await press(button(bia, "Entrar na sala"));
+  await bia.locator(".card").waitFor();
+  // O convite que ela passa adiante é o mesmo link, inteiro.
+  await press(button(bia, "Convidar"));
+  const passed = decodeURIComponent(await bia.getByRole("link", { name: "Mandar no WhatsApp" }).getAttribute("href")).split(" ").pop();
+  assert.equal(passed, link);
+
+  // Fim do prazo: quem estava dentro cai, a página não abre mais, e o anfitrião volta ao endereço de casa.
+  await bia.getByText("O prazo deste convite acabou").waitFor({ timeout: 20_000 });
+  await bia.screenshot({ path: `${shots}/prazo.png` });
+  await bia.reload();
+  await bia.getByText("Barrado").waitFor();
+  await host.locator(".number").waitFor();
+  await host.getByText("Ligado", { exact: true }).waitFor();
+  assert.deepEqual([...host.errors, ...bia.errors], []);
+  await server.stop();
+});
+
+test("o QR Code com passe aparece grande na TV", { timeout: 60_000 }, async () => {
+  const server = await serve();
+  const tv = await page("chromium", `${server.url}/tv.html?image`, { size: { width: 1280, height: 720 } });
+  await tv.waitForFunction(() => window.show);
+  const invite = `https://bingo-guest.net.aac.gd/enter#1.${"a".repeat(22)}.${"b".repeat(43)}?t=${ticket(3600)}`;
+  const people = [], prizes = [{ prize: "line", winners: [] }];
+  for (const [name, game] of [["tv-passe-espera", null], ["tv-passe-jogo", { id: 1, mode: "75", drawn: [7, 22, 61], prizes, over: false, auto: false, paused: false, interval: 8 }]]) {
+    await tv.evaluate(([view, invite]) => window.show(view, invite), [{ game, people, number: "12345678" }, invite]);
+    assert.equal(await tv.getByText("1234 5678").count(), 0);
+    await tv.screenshot({ path: `${shots}/${name}.png`, type: "png" });
+    // Grande na espera; no jogo não cabe grande, então não aparece.
+    const dot = await tv.evaluate(() => { const s = document.querySelector(".qr svg"); return s && s.getBoundingClientRect().width / s.viewBox.baseVal.width; });
+    game ? assert.equal(dot, null) : assert.ok(dot > 7, `${dot} px por quadradinho`);
+  }
+  assert.deepEqual(tv.errors, []);
   await server.stop();
 });

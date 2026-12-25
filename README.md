@@ -59,3 +59,11 @@ spec:
 ```
 
 Roda uma cópia só, porque as salas ficam na memória. Numa atualização os celulares reconectam sozinhos e a partida continua: ela mora no iPhone do anfitrião.
+
+## Convidados de fora, com prazo
+
+O servidor não pede senha. Para abri-lo na internet, a entrada (o gateway) deve exigir em tudo, menos em `/enter`, um passe JWT assinado com `exp`, no cookie `bingo_guest` ou em `Authorization: Bearer`.
+
+- O anfitrião cola `https://ENDEREÇO/enter#?t=PASSE` na aba Sala, e os convites passam a ser `https://ENDEREÇO/enter#SALA?t=PASSE`.
+- `/enter` é uma página da entrada: grava o cookie e segue para `/` com o mesmo `#`.
+- O servidor só lê o `exp`, para encerrar as conexões que ainda estiverem abertas quando o passe vence. Quem confere a assinatura é a entrada.

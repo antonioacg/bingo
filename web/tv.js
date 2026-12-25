@@ -2,7 +2,7 @@
 //   tv.html#sala     em qualquer navegador de TV
 //   tv.html          como Custom Web Receiver do Cast; a sala chega pelo canal do Cast
 //   tv.html?image    dentro do app do iPhone, que chama show() e fotografa o painel
-import { Session, load } from "./engine.js";
+import { Session, here, load } from "./engine.js";
 import { panel } from "./panel.js";
 import { $ } from "./ui.js";
 import { announce } from "./voice.js";
@@ -32,7 +32,7 @@ async function enter(message) {
   clearInterval(session?.timer);
   let mode = "75";
   session = new Session({
-    server: link.split("/#")[0],
+    server: new URL(link).origin,
     on: {
       view: (v) => ((mode = v.game?.mode ?? mode), show(v, link)),
       event: (e) => announce(e, e.mode ?? mode, voice),
@@ -41,7 +41,7 @@ async function enter(message) {
   await session.start({ fn: "join", role: "tv", name: "TV", link });
 }
 
-if (location.hash.length > 1) enter({ link: `${location.origin}/${location.hash}`, voice: "off" });
+if (location.hash.length > 1) enter({ link: here(), voice: "off" });
 else if (/CrKey|Web0S.*Cast|AndroidTV/i.test(navigator.userAgent)) {
   await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: SDK, onload: ok, onerror: no })));
   const context = cast.framework.CastReceiverContext.getInstance();
