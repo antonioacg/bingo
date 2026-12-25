@@ -1,7 +1,7 @@
 import UIKit
 import WebKit
 
-/// A tela do app: `web/host.html` e a ponte para o que só o aparelho faz.
+/// A tela do app: a página inicial de `web/` e a ponte para o que só o aparelho faz.
 final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
     private var web: WKWebView!
     private let speaker = Speaker()
@@ -30,7 +30,7 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
             if state == "on", Caster.page == nil { self?.tv.reset() }
             self?.tell(["cast": ["state": state, "name": name]])
         }
-        web.load(URLRequest(url: URL(string: "bingo://app/host.html")!))
+        web.load(URLRequest(url: URL(string: "bingo://app/")!))
     }
 
     #if DEBUG

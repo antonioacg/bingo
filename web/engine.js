@@ -43,7 +43,7 @@ export function at(server, path) {
 export const roomLink = (server, fragment) =>
   pass(server) ? `${at(server, "/enter")}#${fragment}?t=${pass(server)}` : `${at(server, "/")}#${fragment}`;
 /** O link desta página, para repassar. */
-export const here = () => roomLink(location.origin + location.hash, location.hash.slice(1).split("?")[0]);
+export const here = (server = location.origin) => roomLink(server + location.hash, location.hash.slice(1).split("?")[0]);
 
 /** Troca o número da sala pelo convite (a parte do link depois do `#`), `null` se o número não vale ou "closed" se houve palpites demais. */
 export async function invitation(server, number) {

@@ -1,10 +1,15 @@
-// Tela do convidado: abre pelo link do convite, sem instalar nada.
-import { Session, call, expiry, here, invitation, load } from "./engine.js";
+// A página inicial, também a do app, e a tela de quem joga. O convite abre direto a sala, sem instalar nada.
+import { Session, call, expiry, here, invitation, load, pass } from "./engine.js";
 import { memory, player } from "./card.js";
+import { offerInstall, offline, renew } from "./install.js";
+import { home, native, store } from "./native.js";
 import { $, ball, calmly, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
 
 const app = $("#app");
-const link = here();
+// No app vale o endereço que o anfitrião salvou; o passe é só para os convites dele.
+const saved = native && JSON.parse((await store.get("prefs")) ?? "{}").server;
+const server = saved && !pass(saved) ? saved : home;
+const link = here(server);
 await load();
 const { room } = call("room", { link });
 addEventListener("hashchange", () => location.reload());
@@ -13,18 +18,27 @@ let view, session, mine;
 
 const nameField = () => h("input", { type: "text", maxlength: 24, value: memory.get("name", ""), autocomplete: "given-name", required: true });
 
-/** Sem convite na mão: entra pelo número que aparece na TV. */
+/** A página inicial, sem convite na mão: entra pelo número que aparece na TV ou comanda o jogo. */
 function welcome() {
+  renew();
+  offline();
+  // O celular pode ter fechado a página no meio do jogo.
+  const last = memory.get("last");
+  const recent = last && Date.now() - last.at < 12 * 3_600_000;
   const name = nameField();
   const number = h("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: 9, placeholder: "0000 0000", required: true });
   const go = h("button.go", {}, "Entrar na sala");
   app.replaceChildren(
     h("h1", {}, "Bingo"),
+    recent ? h("button.go", { onclick: () => (location.hash = last.hash) }, "Voltar à última sala") : "",
+    h("section.stack", {}, h("h2", {}, "Comandar o jogo"),
+      h("p", {}, "Você sorteia as bolas e convida quem vai jogar."),
+      h("a.button.go", { href: "host.html" }, "Abrir minha sala")),
     h("form.stack", {
       async onsubmit(e) {
         e.preventDefault();
         go.disabled = true;
-        const invite = await invitation(location.origin, number.value);
+        const invite = await invitation(server, number.value);
         go.disabled = false;
         if (invite === "closed") return toast("Muita gente errou o número. Espere um pouco ou use o QR Code.", false);
         if (!invite) return toast("Não achei essa sala. Confira o número na TV.", false);
@@ -32,9 +46,9 @@ function welcome() {
         memory.set("enter", true);
         location.hash = invite;
       },
-    }, h("label.field", {}, "Número da sala", number), h("label.field", {}, "Seu nome", name), go),
-    h("p", {}, "Se tiver o QR Code ou o link do convite, é só abrir: ele já traz a sala."),
-    h("p", {}, "Vai comandar o jogo? ", h("a", { href: "host.html", style: "color:var(--go)" }, "Abrir como anfitrião")));
+    }, h("h2", {}, "Entrar em uma sala"), h("label.field", {}, "Número da sala", number), h("label.field", {}, "Seu nome", name), go),
+    h("p", {}, "Se tiver o QR Code ou o link do convite, é só abrir: ele já traz a sala."));
+  offerInstall();
 }
 
 function askName() {
@@ -53,10 +67,11 @@ function askName() {
 
 async function enter(name) {
   localStorage.removeItem("bingo/enter");
+  memory.set("last", { hash: location.hash.slice(1), at: Date.now() });
   stayAwake();
   mine = player(room, (code) => session.input("claim", { code }), () => session.view());
   session = new Session({
-    server: location.origin,
+    server,
     key: `bingo/room/${room}`,
     on: { view: calmly(draw), notice: toast, event: (e) => e.k === "ball" && navigator.vibrate?.(60) },
   });
@@ -87,9 +102,10 @@ function draw(v) {
     v.cards.length === 0 && !v.out && h("p", {}, "Esperando o anfitrião mandar sua cartela."),
     h("div.row", {},
       !v.out && mine.autoMark(),
-      h("button", { onclick: () => popup(() => [h("h2", {}, "Convidar alguém"), invitePanel(link, view.number)]) }, "Convidar"),
+      h("button", { onclick: () => popup(() => [h("h2", {}, "Convidar alguém"), invitePanel(link, view.number, native)]) }, "Convidar"),
       !started && !v.out && v.cards.length > 0 && h("button", { onclick: () => session.input("swap") }, "Trocar cartela"),
-      !v.out && v.cards.length > 0 && h("button", { onclick: () => session.input("sit_out", { on: true }) }, live ? "Ficar de fora desta partida" : "Pular a próxima partida")),
+      !v.out && v.cards.length > 0 && h("button", { onclick: () => session.input("sit_out", { on: true }) }, live ? "Ficar de fora desta partida" : "Pular a próxima partida"),
+      h("button", { onclick: () => popup(() => [h("h2", {}, "Sair da sala?"), h("p", {}, "Sua cartela fica guardada se você voltar."), h("button.go", { onclick: () => (location.href = location.pathname) }, "Sair")]) }, "Sair da sala")),
   ].filter(Boolean));
   if (focus) $(`[data-key="${focus}"]`)?.focus();
 }

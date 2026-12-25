@@ -1,21 +1,16 @@
-// Tela do anfitrião. Roda dentro do app do iPhone e também no navegador, onde pode ser instalada.
+// Tela do anfitrião. Roda dentro do app do iPhone e também no navegador, aberta pela página inicial.
 import { Session, expiry, load, pass, roomLink } from "./engine.js";
 import { $, LETTERS, PRIZES, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
 import { player } from "./card.js";
 import { board } from "./panel.js";
 import { announce, hush, unlock } from "./voice.js";
-
-// Ponte com o app. No navegador, `native` não existe e as funções do aparelho somem da tela.
-const bridge = window.webkit?.messageHandlers?.bingo;
-const native = bridge && ((cmd, args = {}) => bridge.postMessage({ cmd, ...args }));
-const store = native
-  ? { get: (key) => native("load", { key }), set: (key, value) => native("save", { key, value }) }
-  : { get: async (k) => localStorage.getItem(k), set: async (k, v) => localStorage.setItem(k, v) };
+import { offline } from "./install.js";
+import { home, native, store } from "./native.js";
 
 const UNKNOWN = 255;
 const app = $("#app"), tabs = $("#tabs");
 let tab = "game", view, session, cast = { state: "none" };
-const defaults = { server: native ? await native("server") : location.origin, mode: "75", prizes: null, auto: false, globe: false, interval: 8, voice: "letter" };
+const defaults = { server: home, mode: "75", prizes: null, auto: false, globe: false, interval: 8, voice: "letter" };
 const prefs = { ...defaults, ...JSON.parse((await store.get("prefs")) ?? "{}") };
 // No navegador o orquestrador é sempre o que entregou a página; só o passe pode vir junto.
 if (!native && new URL(prefs.server).origin !== location.origin) prefs.server = location.origin;
@@ -59,6 +54,7 @@ session = new Session({
   },
 });
 stayAwake();
+if (!native) offline();
 setInterval(() => session.server !== address() && (session.use(address()), draw()), 2000);
 addEventListener("pointerdown", () => prefs.voice !== "off" && !native && unlock(), { once: true });
 window.native = (event) => { sockets.get(event.socket?.id)?.(event.socket); if (event.cast) { cast = event.cast; draw(); toTv(true); } };
@@ -258,25 +254,11 @@ function roomTab() {
         draw();
       },
     }, h("label.field", {}, "Endereço do orquestrador", server), h("button", {}, "Salvar endereço")),
-    installer(),
+    h("button", { onclick: () => live() ? ask("O jogo fica parado até você voltar.", "Sair", leave) : leave() }, "Voltar ao início"),
   ];
 }
 
-// ---- instalação pelo navegador ----
-
-let install;
-addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); install = e; draw(); });
-addEventListener("appinstalled", () => { install = undefined; draw(); });
-function installer() {
-  if (native || matchMedia("(display-mode: standalone)").matches) return null;
-  const apple = /iPhone|iPad/.test(navigator.userAgent);
-  if (!install && !apple) return null;
-  return h("section.stack", {}, h("h2", {}, "Instalar"),
-    install ? h("button", { onclick: () => install.prompt() }, "Pôr o Bingo na tela de início")
-      : h("p", {}, "No Safari, toque em Compartilhar e em “Adicionar à Tela de Início”. O Bingo abre de lá com uma sala nova."));
-}
-// Só depois de a tela estar pronta, para os áudios não disputarem a rede com ela.
-if (!native) navigator.serviceWorker?.register("sw.js", { scope: "host.html" }).catch(() => {});
+const leave = () => (location.href = "./");
 
 // ---- conferência ----
 
