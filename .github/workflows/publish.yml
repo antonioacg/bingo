@@ -4,7 +4,8 @@ on:
   push: {branches: [main]}
   pull_request:
 permissions: {contents: read}
-concurrency: {group: publish-${{ github.ref }}}
+concurrency:
+  group: publish-${{ github.ref }}
 env:
   VERSION: 0.1.${{ github.run_number }}
 jobs:
