@@ -219,12 +219,11 @@ test("entrar pelo número da sala e convidar outra pessoa", { timeout: 60_000 },
   await late.getByLabel("Número da sala").fill(number);
   await press(button(late, "Entrar na sala"));
   await late.getByText("Muita gente errou o número").waitFor();
-  await late.goto(link);
-  await late.reload();
-  await late.getByLabel("Seu nome").fill("Eva");
-  await press(button(late, "Entrar na sala"));
-  await late.locator(".card").waitFor();
-  assert.deepEqual([...bia.errors, ...tv.errors, ...duda.errors, ...late.errors], []);
+  const eva = await page("webkit", link, { rtc: false });
+  await eva.getByLabel("Seu nome").fill("Eva");
+  await press(button(eva, "Entrar na sala"));
+  await eva.locator(".card").waitFor();
+  assert.deepEqual([...bia.errors, ...tv.errors, ...duda.errors, ...late.errors, ...eva.errors], []);
   await server.stop();
 });
 
