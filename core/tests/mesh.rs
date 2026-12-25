@@ -180,6 +180,11 @@ impl Net {
     fn new_game(&mut self) {
         self.cmd("host", json!({"op": "new_game", "mode": "75", "auto": false, "interval": 5}));
     }
+    /// Partida nova com o globo de verdade: as bolas são marcadas à mão.
+    fn globe(&mut self) {
+        self.cmd("host", json!({"op": "new_game", "mode": "75", "auto": false, "interval": 5, "globe": true}));
+        self.run(500);
+    }
     fn balls(&mut self, n: usize) {
         for _ in 0..n {
             self.cmd("host", json!({"op": "draw"}));
@@ -211,6 +216,7 @@ fn party(seed: u64) -> Net {
 #[test]
 fn partida_completa_so_pelo_relay() {
     let mut n = party(1);
+    n.globe();
     assert_eq!(n.view("Bia")["cards"].as_array().unwrap().len(), 1);
     assert_ne!(n.view("Bia")["cards"], n.view("Caio")["cards"]);
     let card = n.view("Bia")["cards"][0].clone();
@@ -236,7 +242,10 @@ fn partida_completa_so_pelo_relay() {
         assert_eq!(v["game"]["paused"], true);
     }
     n.cmd("host", json!({"op": "pause", "on": false}));
-    n.balls(70);
+    for b in 1..=75 {
+        n.cmd("host", json!({"op": "mark", "n": b}));
+        n.run(100);
+    }
     assert_eq!(n.view("tv")["game"]["drawn"].as_array().unwrap().len(), 75);
     n.cmd("Bia", json!({"op": "claim", "code": card["code"]}));
     n.run(500);
@@ -397,6 +406,7 @@ fn app_fechado_reabre_a_mesma_sala_pausada() {
 fn bingo_pedido_com_perda_conta_uma_vez() {
     for seed in 0..10 {
         let mut n = party(seed + 20);
+        n.globe();
         let card = n.view("Bia")["cards"][0].clone();
         for r in card["grid"].as_array().unwrap() {
             n.cmd("host", json!({"op": "mark", "n": r[0]}));
@@ -415,6 +425,7 @@ fn bingo_pedido_com_perda_conta_uma_vez() {
 #[test]
 fn cartela_impressa_e_conferida_pelo_anfitriao() {
     let mut n = party(9);
+    n.globe();
     n.cmd("host", json!({"op": "print", "mode": "75", "count": 4}));
     let cards = n.nodes["host"].out.iter().find_map(|o| if let Out::Print { cards } = o { Some(cards.clone()) } else { None }).unwrap();
     assert_eq!(cards.len(), 4);
@@ -469,6 +480,7 @@ fn trocar_cartela_so_antes_da_primeira_bola() {
 #[test]
 fn cartela_de_papel_fotografada_ganha_a_linha() {
     let mut n = party(12);
+    n.globe();
     let passes: Value = serde_json::from_str(&std::fs::read_to_string("tests/photos/mesa-deitada.json").unwrap()).unwrap();
     n.cmd("host", json!({"op": "photo", "passes": passes}));
     let grid = n.nodes["host"].out.iter().find_map(|o| if let Out::Scanned { grid, unread: 0 } = o { grid.clone() } else { None }).unwrap();
@@ -619,4 +631,63 @@ fn ficar_de_fora_chega_mesmo_com_perda_e_sobrevive_a_recarregar() {
         n.run(20_000);
         assert_eq!(away(&n, "Bia"), (true, true), "semente {seed}");
     }
+}
+
+#[test]
+fn anfitriao_joga_com_as_regras_de_todos() {
+    let mut n = party(15);
+    let me = |n: &Net| n.view("host")["me"].clone();
+    assert!(me(&n).is_null());
+    n.cmd("host", json!({"op": "play", "name": "Antônio"}));
+    n.globe();
+    let code = me(&n)["cards"][0]["code"].clone();
+    assert_ne!(code, n.view("Bia")["cards"][0]["code"]);
+    // Não aparece como convidado, e a cartela dele não vai para ninguém.
+    assert_eq!(n.view("host")["people"].as_array().unwrap().len(), 3);
+    assert!(!n.view("Bia").to_string().contains(code.as_str().unwrap()));
+    let column: Vec<Value> = me(&n)["cards"][0]["grid"].as_array().unwrap().iter().map(|r| r[0].clone()).collect();
+    for b in &column[..4] {
+        n.cmd("host", json!({"op": "mark", "n": b}));
+    }
+    // Falta uma: não ganha. E com o jogo andando não troca de cartela nem saindo e voltando.
+    n.cmd("host", json!({"op": "claim", "code": code}));
+    assert!(n.nodes["host"].out.iter().any(|o| matches!(o, Out::Notice { ok: false, text } if text.contains(&column[4].to_string()))));
+    for v in [json!({"op": "swap"}), json!({"op": "play", "name": null}), json!({"op": "play", "name": "Antônio"})] {
+        n.cmd("host", v);
+        assert_eq!(me(&n)["cards"][0]["code"], code);
+    }
+    n.cmd("host", json!({"op": "mark", "n": column[4]}));
+    n.cmd("host", json!({"op": "sit_out", "on": true}));
+    assert_eq!(me(&n)["out"], true);
+    n.cmd("host", json!({"op": "claim", "code": code}));
+    assert!(n.view("host")["game"]["prizes"][0]["winners"].as_array().unwrap().is_empty());
+    n.cmd("host", json!({"op": "sit_out", "on": false}));
+    n.cmd("host", json!({"op": "claim", "code": code}));
+    n.run(500);
+    assert_eq!(n.view("tv")["game"]["prizes"][0]["winners"][0]["name"], "Antônio");
+    // Fechar e abrir o app guarda a cartela; entre partidas pode parar de jogar.
+    let saved = n.nodes["host"].e.save();
+    assert_eq!(Engine::restore([9; 32], &saved, true, n.now).unwrap().view()["me"]["cards"][0]["code"], code);
+    n.cmd("host", json!({"op": "end"}));
+    n.cmd("host", json!({"op": "play", "name": null}));
+    assert!(me(&n).is_null());
+}
+
+#[test]
+fn sorteio_do_app_nao_aceita_bola_escolhida() {
+    let mut n = party(16);
+    n.balls(2);
+    let drawn = n.view("host")["game"]["drawn"].clone();
+    let other = (1..=75).find(|b| !drawn.as_array().unwrap().contains(&json!(b))).unwrap();
+    for v in [json!({"op": "mark", "n": other}), json!({"op": "undo"})] {
+        n.cmd("host", v);
+        assert_eq!(n.view("host")["game"]["drawn"], drawn);
+    }
+    // E no globo o app não sorteia, nem sozinho.
+    n.globe();
+    n.cmd("host", json!({"op": "draw"}));
+    n.cmd("host", json!({"op": "auto", "on": true, "interval": 3}));
+    n.run(10_000);
+    assert_eq!(n.view("Bia")["game"]["drawn"], json!([]));
+    assert_eq!(n.view("Bia")["game"]["globe"], true);
 }

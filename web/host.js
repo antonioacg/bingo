@@ -1,6 +1,7 @@
 // Tela do anfitrião. Roda dentro do app do iPhone e também em um navegador comum.
 import { Session, expiry, load, pass, roomLink } from "./engine.js";
-import { $, LETTERS, PRIZES, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, toast } from "./ui.js";
+import { $, LETTERS, PRIZES, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
+import { player } from "./card.js";
 import { board } from "./panel.js";
 import { announce, hush, unlock } from "./voice.js";
 
@@ -14,7 +15,7 @@ const store = native
 const UNKNOWN = 255;
 const app = $("#app"), tabs = $("#tabs");
 let tab = "game", view, session, cast = { state: "none" };
-const defaults = { server: native ? await native("server") : location.origin, mode: "75", prizes: null, auto: false, interval: 8, voice: "letter" };
+const defaults = { server: native ? await native("server") : location.origin, mode: "75", prizes: null, auto: false, globe: false, interval: 8, voice: "letter" };
 const prefs = { ...defaults, ...JSON.parse((await store.get("prefs")) ?? "{}") };
 if (!native) prefs.server = location.origin;
 const keep = (change) => {
@@ -71,7 +72,10 @@ function toTv(force) {
 // ---- telas ----
 
 const redraw = calmly(draw);
-const TABS = { game: "Jogo", cards: "Cartelas", room: "Sala" };
+const TABS = { game: "Jogo", mine: "Minha cartela", cards: "Cartelas", room: "Sala" };
+let hand;
+/** Só depois de a sala existir. */
+const mine = () => (hand ??= player(session.room, (code) => send("claim", { code }), () => session.view()));
 function draw() {
   tabs.hidden = false;
   tabs.replaceChildren(...Object.entries(TABS).map(([k, name]) =>
@@ -79,35 +83,66 @@ function draw() {
   // Não troca a tela debaixo de quem está digitando ou arrastando.
   if (app.dataset.tab === tab && app.contains(document.activeElement) && document.activeElement.matches("input")) return;
   app.dataset.tab = tab;
-  app.replaceChildren(...{ game: gameTab, cards: cardsTab, room: roomTab }[tab]().flat().filter(Boolean));
+  app.replaceChildren(...{ game: gameTab, mine: mineTab, cards: cardsTab, room: roomTab }[tab]().flat().filter(Boolean));
 }
 
 const live = () => view.game && !view.game.over;
 let shown = 0;
 
-function gameTab() {
-  const g = view.game;
-  if (!live()) return setup(g);
+/** A última bola e as anteriores. */
+function now(g) {
   const last = g.drawn.slice(-6).reverse();
   const fresh = g.drawn.length > shown;
   shown = g.drawn.length;
+  return h("div.now", {}, last.length ? ball(g.mode, last[0], `huge${fresh ? ".fresh" : ""}`) : h("p", {}, "Nenhuma bola ainda."),
+    last.length > 0 && h("div.stack", {}, h("div.last", {}, last.slice(1, 5).map((n) => ball(g.mode, n))), h("p", {}, tally(g))));
+}
+/** O botão que faz o jogo andar. Com o globo de verdade, só serve para continuar depois de uma conferência. */
+const next = (g) => g.paused ? h("button.go", { onclick: () => send("pause", { on: false }) }, "Continuar")
+  : g.auto ? h("button.go", { onclick: () => send("pause", { on: true }) }, "Pausar")
+    : !g.globe && h("button.go", { onclick: () => send("draw") }, "Sortear bola");
+
+/** O anfitrião também joga. As regras são as dos convidados. */
+function mineTab() {
+  const { me, game: g } = view;
+  if (!me) {
+    const name = h("input", { type: "text", maxlength: 24, value: prefs.name ?? "", autocomplete: "given-name", required: true });
+    return [h("h1", {}, "Minha cartela"), h("p", {}, "Você também pode jogar enquanto comanda. Sua cartela segue as mesmas regras das outras."),
+      h("form.stack", {
+        onsubmit(e) { e.preventDefault(); name.blur(); keep({ name: name.value.trim() }); send("play", { name: prefs.name }); },
+      }, h("label.field", {}, "Seu nome no jogo", name), h("button.go", {}, "Quero jogar"))];
+  }
+  const started = live() && g.drawn.length > 0;
+  return [
+    h("div.spread", {}, h("h2", {}, headline(g)), h("span", {}, me.name)),
+    live() && now(g),
+    live() && h("div.row", {}, next(g)),
+    me.out && h("div.alert", { role: "status" }, live() ? "Você está de fora desta partida, mas segue no comando." : "Você vai pular a próxima partida, mas segue no comando."),
+    ...(me.out ? [] : me.cards).map((c) => mine().card(c, g)),
+    h("div.row", {},
+      !me.out && mine().autoMark(),
+      !started && !me.out && h("button", { onclick: () => send("swap") }, "Trocar cartela"),
+      h("button", { onclick: () => send("sit_out", { on: !me.out }) }, me.out ? "Voltar a jogar" : live() ? "Ficar de fora desta partida" : "Pular a próxima partida"),
+      !started && h("button", { onclick: () => send("play", { name: null }) }, "Só comandar")),
+  ];
+}
+
+function gameTab() {
+  const g = view.game;
+  if (!live()) return setup(g);
   return [
     h("div.spread", {}, h("h1", {}, headline(g)), castButton()),
-    h("div.now", {}, last.length ? ball(g.mode, last[0], `huge${fresh ? ".fresh" : ""}`) : h("p", {}, "Nenhuma bola ainda."),
-      last.length > 0 && h("div.stack", {}, h("div.last", {}, last.slice(1, 5).map((n) => ball(g.mode, n))), h("p", {}, `${g.drawn.length} de ${g.mode} bolas`))),
-    h("div.row", {},
-      g.paused ? h("button.go", { onclick: () => send("pause", { on: false }) }, "Continuar")
-        : g.auto ? h("button.go", { onclick: () => send("pause", { on: true }) }, "Pausar")
-          : h("button.go", { onclick: () => send("draw") }, "Sortear bola"),
+    now(g),
+    h("div.row", {}, next(g),
       h("button", { onclick: () => { tab = "cards"; draw(); } }, "Conferir cartela")),
     g.check?.ok && h("p", {}, "Mais alguém fechou nesta bola? Confira antes de continuar: o prêmio é dividido."),
-    h("div.stack", {},
+    !g.globe && h("div.stack", {},
       h("label.check", {}, h("input", { type: "checkbox", checked: g.auto, onchange: (e) => { e.target.blur(); send("auto", { on: e.target.checked, interval: g.interval }); } }), `Sorteio automático, a cada ${g.interval} s`),
       g.auto && interval(g.interval, (interval) => send("auto", { on: true, interval }))),
-    h("div.stack", {}, h("p", {}, "Usando um globo de verdade? Toque no número que saiu."),
-      board(g, (n, on) => h(`button${on ? ".on" : ""}`, { disabled: on || g.paused, onclick: () => send("mark", { n }) }, String(n)))),
+    h("div.stack", {}, g.globe && h("p", {}, "Toque no número que saiu no globo."),
+      board(g, g.globe ? (n, on) => h(`button${on ? ".on" : ""}`, { disabled: on || g.paused, onclick: () => send("mark", { n }) }, String(n)) : undefined)),
     h("div.row", {},
-      h("button", { disabled: !g.drawn.length, onclick: () => ask("Desfazer a última bola?", "Desfazer", () => send("undo")) }, "Desfazer bola"),
+      g.globe && h("button", { disabled: !g.drawn.length, onclick: () => ask("Desfazer a última bola?", "Desfazer", () => send("undo")) }, "Desfazer bola"),
       h("button", { onclick: () => ask("Encerrar esta partida?", "Encerrar", () => send("end")) }, "Encerrar partida")),
   ];
 }
@@ -136,25 +171,34 @@ function setup(over) {
     }), PRIZES[p]))),
     h("div.stack", {},
       h("h2", {}, "Sorteio"),
-      h("label.check", {}, h("input", { type: "checkbox", checked: prefs.auto, onchange: (e) => set({ auto: e.target.checked }) }), "Automático"),
-      prefs.auto && interval(prefs.interval, (interval) => set({ interval }))),
+      h("div.segment", {}, [[false, "O app sorteia"], [true, "Globo de verdade"]].map(([globe, name]) =>
+        h("button", { "aria-pressed": String(prefs.globe === globe), onclick: () => set({ globe }) }, name))),
+      h("p", {}, prefs.globe ? "Você toca em cada número que sair do globo. Não dá para mudar depois de começar."
+        : "Ninguém escolhe os números, nem você. Não dá para mudar depois de começar."),
+      !prefs.globe && h("label.check", {}, h("input", { type: "checkbox", checked: prefs.auto, onchange: (e) => set({ auto: e.target.checked }) }), "Automático"),
+      !prefs.globe && prefs.auto && interval(prefs.interval, (interval) => set({ interval }))),
     voicePicker(),
     h("button.go", {
       disabled: !chosen.length,
-      onclick: () => { shown = 0; send("new_game", { mode: prefs.mode, prizes: chosen, auto: prefs.auto, interval: prefs.interval }); },
+      onclick: () => { shown = 0; send("new_game", { mode: prefs.mode, prizes: chosen, auto: prefs.auto, interval: prefs.interval, globe: prefs.globe }); },
     }, "Começar"),
   ];
 }
 
-const VOICES = { letter: "Letra", phonetic: "Fonético", off: "Sem voz" };
+const PHONETIC = { brazilian: "G de gato", phonetic: "Golf (internacional)" };
+const phonetic = () => prefs.voice in PHONETIC;
 const voicePicker = () => h("section.stack", {}, h("h2", {}, "Voz"),
-  h("div.segment", {}, Object.entries(VOICES).map(([k, name]) => h("button", {
-    "aria-pressed": String(prefs.voice === k),
-    onclick: () => { if (k === "off") hush(); keep({ voice: k }); draw(); },
-  }, name))),
+  voices({ letter: "Letra", [phonetic() ? prefs.voice : "brazilian"]: "Fonético", off: "Sem voz" }),
+  phonetic() && prefs.mode === "75" && voices(PHONETIC),
   h("p", {}, prefs.voice === "off" ? "O app fica calado: quem canta as bolas é você."
     : prefs.mode === "90" ? "Com 90 bolas não há letra: a voz diz só o número."
-      : prefs.voice === "letter" ? "Exemplo: “Letra B, número 12”." : "Exemplo: “Bravo, número 12”."));
+      : prefs.voice === "letter" ? "Exemplo: “Letra B, número 12”."
+        : prefs.voice === "phonetic" ? "Alfabeto da aviação: Bravo, Índia, November, Golf e Oscar."
+          : "B de bola, I de igreja, N de navio, G de gato e O de ovo."));
+const voices = (names) => h("div.segment", {}, Object.entries(names).map(([k, name]) => h("button", {
+  "aria-pressed": String(prefs.voice === k),
+  onclick: () => { if (k === "off") hush(); keep({ voice: k }); draw(); },
+}, name)));
 
 function castButton() {
   if (!native) return null;
@@ -197,7 +241,7 @@ function roomTab() {
       h("li", {}, "Orquestrador", h(`span.link.${view.relay ? "direct" : "off"}`, {}, view.relay ? "Ligado" : "Desligado")),
       view.people.map((p) => h("li", {}, p.name + (p.out ? " (de fora)" : ""), h(`span.link.${p.link.path}`, {}, linkText(p.link) + (p.link.path === "relay" && p.link.trying ? " · tentando direta" : "")))),
       !view.people.length && h("li", {}, h("p", {}, "Ninguém entrou ainda.")))),
-    h("section.stack", {}, h("h2", {}, "Cartelas por convidado"),
+    h("section.stack", {}, h("h2", {}, "Cartelas por jogador"),
       h("div.segment", {}, per.map((n) => h("button", { "aria-pressed": String(view.per_player === n), onclick: () => send("cards_per_player", { n }) }, String(n))))),
     voicePicker(),
     native && h("form.stack", {

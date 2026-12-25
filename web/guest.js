@@ -1,6 +1,7 @@
 // Tela do convidado: abre pelo link do convite, sem instalar nada.
 import { Session, call, expiry, here, invitation, load } from "./engine.js";
-import { $, LETTERS, PRIZES, ball, calmly, h, headline, invitePanel, linkText, spoken, stayAwake, toast } from "./ui.js";
+import { memory, player } from "./card.js";
+import { $, ball, calmly, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
 
 const app = $("#app");
 const link = here();
@@ -8,13 +9,7 @@ await load();
 const { room } = call("room", { link });
 addEventListener("hashchange", () => location.reload());
 
-const memory = {
-  get: (k, or) => JSON.parse(localStorage.getItem(`bingo/${k}`) ?? "null") ?? or,
-  set: (k, v) => localStorage.setItem(`bingo/${k}`, JSON.stringify(v)),
-};
-let auto = memory.get("auto", false);
-let marks = { game: 0, on: {} };
-let view, session;
+let view, session, mine;
 
 const nameField = () => h("input", { type: "text", maxlength: 24, value: memory.get("name", ""), autocomplete: "given-name", required: true });
 
@@ -59,7 +54,7 @@ function askName() {
 async function enter(name) {
   localStorage.removeItem("bingo/enter");
   stayAwake();
-  marks = memory.get(`marks/${room}`, marks);
+  mine = player(room, (code) => session.input("claim", { code }), () => session.view());
   session = new Session({
     server: location.origin,
     key: `bingo/room/${room}`,
@@ -68,19 +63,10 @@ async function enter(name) {
   await session.start({ fn: "join", role: "guest", name, link });
 }
 
-function mark(code, n) {
-  const on = new Set(marks.on[code]);
-  on.has(n) ? on.delete(n) : on.add(n);
-  marks.on[code] = [...on];
-  memory.set(`marks/${room}`, marks);
-  session.view();
-}
-
 function draw(v) {
   const before = view?.game?.drawn.length ?? 0;
   view = v;
   const { game } = v;
-  if (game && marks.game !== game.id) marks = { game: game.id, on: {} };
   const drawn = game?.drawn ?? [];
   const last = drawn.slice(-6).reverse();
   const started = game && !game.over && drawn.length > 0;
@@ -94,41 +80,18 @@ function draw(v) {
       ? "O anfitrião saiu ou bloqueou o celular. O jogo continua quando ele voltar."
       : "Sem internet. Tentando reconectar…"),
     last.length > 0 && h("div.now", {}, ball(game.mode, last[0], `huge${drawn.length > before ? ".fresh" : ""}`),
-      h("div.stack", {}, h("div.last", {}, last.slice(1, 5).map((n) => ball(game.mode, n))), h("p", {}, `${drawn.length} de ${game.mode} bolas`))),
+      h("div.stack", {}, h("div.last", {}, last.slice(1, 5).map((n) => ball(game.mode, n))), h("p", {}, tally(game)))),
     v.out && h("div.alert", { role: "status" }, live ? "Você está de fora desta partida. Na próxima você volta automaticamente." : "Você vai pular a próxima partida. Na seguinte você volta automaticamente."),
     v.out && h("button.go", { onclick: () => session.input("sit_out", { on: false }) }, "Voltar a jogar"),
-    ...(v.out ? [] : v.cards).map((c) => card(c, game, new Set(drawn))),
+    ...(v.out ? [] : v.cards).map((c) => mine.card(c, game, v.claiming)),
     v.cards.length === 0 && !v.out && h("p", {}, "Esperando o anfitrião mandar sua cartela."),
     h("div.row", {},
-      !v.out && h("label.check", {}, h("input", { type: "checkbox", checked: auto, onchange: (e) => { memory.set("auto", (auto = e.target.checked)); session.view(); } }), "Marcar sozinho"),
+      !v.out && mine.autoMark(),
       h("button", { onclick: () => popup(() => [h("h2", {}, "Convidar alguém"), invitePanel(link, view.number)]) }, "Convidar"),
       !started && !v.out && v.cards.length > 0 && h("button", { onclick: () => session.input("swap") }, "Trocar cartela"),
       !v.out && v.cards.length > 0 && h("button", { onclick: () => session.input("sit_out", { on: true }) }, live ? "Ficar de fora desta partida" : "Pular a próxima partida")),
   ].filter(Boolean));
   if (focus) $(`[data-key="${focus}"]`)?.focus();
-}
-
-function card({ code, mode, grid }, game, drawn) {
-  const mine = new Set(marks.on[code]);
-  const cell = (n, r, c) => {
-    if (n === 0 && mode === "90") return h("td.void");
-    const on = n === 0 || (drawn.has(n) && (auto || mine.has(n)));
-    const bean = on && h("span.bean", { style: `--r:${(n * 47 + c * 31 + r * 17) % 360}deg` });
-    return h("td", {}, h(`button${on ? ".on" : ""}`, {
-      "data-key": `${code}/${n}`,
-      "aria-pressed": String(on),
-      "aria-label": n ? spoken(mode, n) : "Casa livre",
-      onclick: () => n && !auto && (drawn.has(n) ? mark(code, n) : toast(`O ${n} ainda não saiu`, false)),
-    }, n ? String(n) : "", bean || ""));
-  };
-  const won = game?.prizes.filter((p) => p.winners.some((w) => w.code === code)).map((p) => PRIZES[p.prize]);
-  return h(`section.card.m${mode}`, {},
-    h("table", {},
-      mode === "75" && h("thead", {}, h("tr", {}, [...LETTERS].map((l, i) => h("th", {}, h(`span.c${i}`, {}, l))))),
-      h("tbody", {}, grid.map((row, r) => h("tr", {}, row.map((n, c) => cell(n, r, c)))))),
-    h("footer", {}, h("span", {}, won?.length ? `Ganhou: ${won.join(", ")}` : code),
-      h("button", { disabled: !game || game.over || !drawn.size || view.claiming, onclick: () => session.input("claim", { code }) },
-        view.claiming ? "Conferindo…" : "Bingo!")));
 }
 
 const details = () => popup(() => [

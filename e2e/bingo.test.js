@@ -74,6 +74,11 @@ async function party({ rtc }) {
 }
 const column = (p, c) => p.locator(`.card tbody td:nth-child(${c + 1}) button`).allTextContents().then((t) => t.filter(Boolean).map(Number));
 const mark = (host, n) => host.locator(".board").getByRole("button", { name: String(n), exact: true }).click();
+/** Começa com o globo de verdade: é nele que se tocam os números. */
+const globe = async (host) => {
+  await press(button(host, "Globo de verdade"));
+  await press(button(host, "Começar"));
+};
 const winner = "Linha: Bia!";
 
 test("partida completa só pelo relay, com impressão e conferência", { timeout: 60_000 }, async () => {
@@ -82,7 +87,7 @@ test("partida completa só pelo relay, com impressão e conferência", { timeout
   await tv.screenshot({ path: `${shots}/tv-convite.png` });
   await press(button(host, "Jogo"));
   await host.screenshot({ path: `${shots}/nova.png` });
-  await press(button(host, "Começar"));
+  await globe(host);
 
   const nums = await column(bia, 0);
   for (const n of nums.slice(0, 4)) await mark(host, n);
@@ -165,7 +170,7 @@ test("recarregar a página devolve a cartela, as marcas e o jogo", { timeout: 60
   const { server, host, bia, tv, all } = await party({ rtc: false });
   await press(button(host, "Jogo"));
   await press(button(host, "90 bolas"));
-  await press(button(host, "Começar"));
+  await globe(host);
   await bia.locator(".card.m90").waitFor();
   const cells = () => bia.locator(".card td button").allTextContents();
   const card = await cells();
@@ -180,7 +185,7 @@ test("recarregar a página devolve a cartela, as marcas e o jogo", { timeout: 60
   // O anfitrião também reabre a mesma sala e a mesma partida.
   await host.reload();
   await host.getByText("1 de 90 bolas").waitFor();
-  await press(button(host, "Sortear bola"));
+  await mark(host, 90);
   await bia.getByText("2 de 90 bolas").waitFor();
   await Promise.all([bia.screenshot({ path: `${shots}/convidado-90.png` }), host.screenshot({ path: `${shots}/jogo-90.png`, fullPage: true }), tv.screenshot({ path: `${shots}/tv-90.png` })]);
   assert.deepEqual(all.flatMap((p) => p.errors), []);
@@ -239,17 +244,22 @@ test("a voz fala a letra, o fonético ou nada, como o anfitrião escolher", { ti
     await press(button(host, name));
     await press(button(host, "Jogo"));
   };
-  await press(button(host, "Começar"));
+  await globe(host);
   await mark(host, 12);
   await host.getByText("Nenhuma bola ainda.").waitFor({ state: "detached" });
   assert.deepEqual(await heard(), ["start.mp3", "75-12.mp3"]);
   await pick("Fonético");
   await mark(host, 20);
   await host.getByText("2 de 75 bolas").waitFor();
-  assert.deepEqual(await heard(), ["75f-20.mp3"]);
+  assert.deepEqual(await heard(), ["75b-20.mp3"]);
+  // Dentro do fonético dá para escolher o internacional.
+  await pick("Golf (internacional)");
+  await mark(host, 50);
+  await host.getByText("3 de 75 bolas").waitFor();
+  assert.deepEqual(await heard(), ["75f-50.mp3"]);
   await pick("Sem voz");
   await mark(host, 31);
-  await host.getByText("3 de 75 bolas").waitFor();
+  await host.getByText("4 de 75 bolas").waitFor();
   assert.deepEqual(await heard(), []);
   // A escolha fica guardada.
   await host.reload();
@@ -258,7 +268,7 @@ test("a voz fala a letra, o fonético ou nada, como o anfitrião escolher", { ti
   await host.screenshot({ path: `${shots}/voz.png`, fullPage: true });
   assert.deepEqual(host.errors, []);
   // Todo áudio que a tela pode pedir existe.
-  const files = [...Array(75)].flatMap((_, i) => [`75-${i + 1}`, `75f-${i + 1}`]).concat([...Array(90)].map((_, i) => `90-${i + 1}`), "start", "end", "won-line", "won-two_lines", "won-full", "not-yet");
+  const files = [...Array(75)].flatMap((_, i) => [`75-${i + 1}`, `75f-${i + 1}`, `75b-${i + 1}`]).concat([...Array(90)].map((_, i) => `90-${i + 1}`), "start", "end", "won-line", "won-two_lines", "won-full", "not-yet");
   const missing = await Promise.all(files.map(async (f) => (await fetch(`${server.url}/voice/${f}.mp3`)).ok || f));
   assert.deepEqual(missing.filter((m) => m !== true), []);
   await server.stop();
@@ -267,7 +277,7 @@ test("a voz fala a letra, o fonético ou nada, como o anfitrião escolher", { ti
 test("um toque não se perde quando a tela muda debaixo do dedo", { timeout: 60_000 }, async () => {
   const { server, host, caio } = await party({ rtc: false });
   await press(button(host, "Jogo"));
-  await press(button(host, "Começar"));
+  await globe(host);
   const [a, b] = await column(caio, 0);
   await mark(host, a);
   await caio.getByText("1 de 75 bolas").waitFor();
@@ -285,7 +295,7 @@ test("duas pessoas ganham na mesma bola e dividem o prêmio", { timeout: 60_000 
   const { server, host, bia, caio, tv, all } = await party({ rtc: false });
   await press(button(host, "Jogo"));
   await press(button(host, "90 bolas"));
-  await press(button(host, "Começar"));
+  await globe(host);
   await caio.locator(".card.m90").waitFor();
   const numbers = async (p) => (await p.locator(".card td button").allTextContents()).map(Number);
   // Caio troca de cartela até as duas terem um número em comum, que sai por último.
@@ -467,5 +477,53 @@ test("o QR Code com passe aparece grande na TV", { timeout: 60_000 }, async () =
     game ? assert.equal(dot, null) : assert.ok(dot > 7, `${dot} px por quadradinho`);
   }
   assert.deepEqual(tv.errors, []);
+  await server.stop();
+});
+
+test("o anfitrião joga com a própria cartela, e no sorteio do app ninguém escolhe a bola", { timeout: 60_000 }, async () => {
+  const { server, host, bia, tv, all } = await party({ rtc: false });
+  await press(button(host, "Jogo"));
+  await host.screenshot({ path: `${shots}/sorteio.png` });
+  await press(button(host, "Começar"));
+  // Sorteio do app: a tabela só mostra, e não há como marcar nem desfazer.
+  await button(host, "Sortear bola").waitFor();
+  assert.equal(await host.locator(".board button").count(), 0);
+  assert.equal(await button(host, "Desfazer bola").count(), 0);
+  await press(button(host, "Encerrar partida"));
+  await press(button(host, "Encerrar"));
+
+  await press(button(host, "Minha cartela"));
+  await host.getByLabel("Seu nome no jogo").fill("Antônio");
+  await press(button(host, "Quero jogar"));
+  await host.locator(".card").waitFor();
+  await press(button(host, "Jogo"));
+  await globe(host);
+  await bia.getByText("0 de 75").waitFor({ state: "detached" });
+  const nums = await (async () => {
+    await press(button(host, "Minha cartela"));
+    const found = await column(host, 0);
+    await press(button(host, "Jogo"));
+    return found;
+  })();
+  for (const n of nums) await mark(host, n);
+  await bia.getByText("5 de 75 bolas · globo de verdade").waitFor();
+  assert.equal(await button(host, "Sortear bola").count(), 0);
+  await press(button(host, "Minha cartela"));
+  await press(host.getByLabel("Marcar sozinho"));
+  await host.locator(".bean").nth(5).waitFor();
+  await host.screenshot({ path: `${shots}/minha-cartela.png` });
+  await press(button(host, "Bingo!"));
+  await Promise.all(all.map((p) => p.getByText("Linha: Antônio!").first().waitFor()));
+  await press(button(host, "Continuar"));
+  // Reabrir o app traz a mesma cartela, com as marcas.
+  await host.reload();
+  await press(button(host, "Minha cartela"));
+  assert.deepEqual(await column(host, 0), nums);
+  await press(button(host, "Ficar de fora desta partida"));
+  await host.locator(".card").waitFor({ state: "detached" });
+  // Não conta como convidado na lista da sala.
+  await press(button(host, "Sala"));
+  assert.equal(await host.locator(".people li").filter({ hasText: "Antônio" }).count(), 0);
+  assert.deepEqual(all.flatMap((p) => p.errors), []);
   await server.stop();
 });

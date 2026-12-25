@@ -117,14 +117,26 @@ pub struct Game {
     pub paused: bool,
     pub over: bool,
     pub check: Option<Check>,
+    /// As bolas saem de um globo de verdade. Decidido no começo e igual até o fim: quem pudesse
+    /// alternar escolheria o número que quisesse no meio do sorteio do app.
+    #[serde(default)]
+    pub globe: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(tag = "k", rename_all = "snake_case")]
 pub enum Kind {
-    New { game: u32, mode: Mode, prizes: Vec<Prize>, auto: bool, interval: u16 },
+    New {
+        game: u32,
+        mode: Mode,
+        prizes: Vec<Prize>,
+        auto: bool,
+        interval: u16,
+        #[serde(default)]
+        globe: bool,
+    },
     Ball { n: u8 },
-    /// Desfaz a última bola (número digitado errado no globo físico).
+    /// Desfaz a última bola: só no globo de verdade, onde dá para tocar no número errado.
     Undo { n: u8 },
     Auto { on: bool, interval: u16 },
     Pause { on: bool },
@@ -161,17 +173,18 @@ impl Game {
 
 /// Aplica um evento. Erro significa que o evento não faz sentido neste estado.
 pub fn apply(state: &mut Option<Game>, kind: &Kind) -> Result<(), &'static str> {
-    if let Kind::New { game, mode, prizes, auto, interval } = kind {
+    if let Kind::New { game, mode, prizes, auto, interval, globe } = kind {
         *state = Some(Game {
             id: *game,
             mode: *mode,
             prizes: prizes.iter().map(|p| PrizeState { prize: *p, winners: vec![] }).collect(),
             drawn: vec![],
-            auto: *auto,
+            auto: *auto && !globe,
             interval: *interval,
             paused: false,
             over: false,
             check: None,
+            globe: *globe,
         });
         return Ok(());
     }
@@ -189,7 +202,7 @@ pub fn apply(state: &mut Option<Game>, kind: &Kind) -> Result<(), &'static str> 
             g.check = None;
         }
         Kind::Undo { n } => {
-            if g.over || g.drawn.last() != Some(n) {
+            if g.over || !g.globe || g.drawn.last() != Some(n) {
                 return Err("nada a desfazer");
             }
             let had = g.drawn.len();
@@ -200,6 +213,9 @@ pub fn apply(state: &mut Option<Game>, kind: &Kind) -> Result<(), &'static str> 
             g.check = None;
         }
         Kind::Auto { on, interval } => {
+            if *on && g.globe {
+                return Err("o globo não sorteia sozinho");
+            }
             g.auto = *on;
             g.interval = *interval;
         }

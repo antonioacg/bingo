@@ -22,7 +22,7 @@ impl Host {
     }
     fn game(&mut self, balls: u8) -> Vec<Signed> {
         let id = self.log.state.as_ref().map_or(1, |g| g.id + 1);
-        let mut all = vec![self.add(Kind::New { game: id, mode: Mode::B75, prizes: Mode::B75.prizes(), auto: false, interval: 5 })];
+        let mut all = vec![self.add(Kind::New { game: id, mode: Mode::B75, prizes: Mode::B75.prizes(), auto: false, interval: 5, globe: false })];
         all.extend((1..=balls).map(|n| self.add(Kind::Ball { n })));
         all
     }

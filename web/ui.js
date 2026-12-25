@@ -27,6 +27,8 @@ export function ball(mode, n, size = "") {
   return h(`div.ball.${colorOf(mode, n)}${size && "." + size}`, { "aria-label": spoken(mode, n) },
     mode === "75" ? h("small", {}, LETTERS[columnOf(mode, n)]) : null, h("b", {}, String(n)));
 }
+/** Todos veem de onde saem as bolas: no globo quem toca nos números é o anfitrião. */
+export const tally = (g) => `${g.drawn.length} de ${g.mode} bolas${g.globe ? " · globo de verdade" : ""}`;
 export const spoken = (mode, n) => (mode === "75" ? `${LETTERS[columnOf(mode, n)]} ${n}` : String(n));
 
 export function qr(text) {
