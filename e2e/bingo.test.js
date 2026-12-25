@@ -405,6 +405,7 @@ async function app(p, server) {
   const open = new Map(), kept = {};
   await p.context().exposeFunction("device", ({ cmd, ...a }) => {
     if (cmd === "server") return server;
+    if (cmd === "cast") p.askedTv = true;
     if (cmd === "load") return kept[a.key] ?? null;
     if (cmd === "save") kept[a.key] = a.value;
     if (cmd === "socket_send") open.get(a.id)?.send(a.d);
@@ -427,6 +428,8 @@ test("com o passe os convidados entram, e no fim do prazo caem", { timeout: 60_0
   const host = await page("chromium", "about:blank", { rtc: false });
   await app(host, server.url);
   await host.goto(`${server.url}/host.html`);
+  await press(button(host, "Mostrar na TV"));
+  assert.equal(host.askedTv, true);
   await press(button(host, "Sala"));
   await host.getByText("Ligado", { exact: true }).waitFor();
   assert.equal(await host.locator(".number").count(), 1);

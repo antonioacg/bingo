@@ -15,12 +15,19 @@ final class Caster: NSObject, GCKSessionManagerListener, GCKGenericChannelDelega
         options.physicalVolumeButtonsWillControlDeviceVolume = false
         // A imagem é servida pelo app, então a transmissão continua quando ele volta do segundo plano.
         options.suspendSessionsWhenBackgrounded = false
+        // A busca começa em `pick`: sem isto ela espera um toque no botão do Google, que não usamos. Assim o
+        // iPhone só pede acesso à rede local a quem vai mostrar o jogo na TV.
+        options.startDiscoveryAfterFirstTapOnCastButton = false
+        options.disableDiscoveryAutostart = true
         GCKCastContext.setSharedInstanceWith(options)
         GCKCastContext.sharedInstance().sessionManager.add(shared)
         shared.channel.delegate = shared
     }
 
-    func pick() { GCKCastContext.sharedInstance().presentCastDialog() }
+    func pick() {
+        GCKCastContext.sharedInstance().discoveryManager.startDiscovery()
+        GCKCastContext.sharedInstance().presentCastDialog()
+    }
 
     /// Para a nossa página. Se uma mensagem se perder, a próxima já traz o estado inteiro.
     func send(_ message: [String: Any]) {

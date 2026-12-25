@@ -18,6 +18,8 @@ button:active { transform: scale(.97); }
 button:disabled { opacity: .45; }
 a.button { display: inline-grid; place-items: center; flex: 1 1 auto; border-radius: 14px; padding: 11px 18px; min-height: 48px; font-weight: 650; text-decoration: none; }
 .go { background: var(--go); color: var(--ink); }
+button.tv-pick { display: inline-flex; align-items: center; gap: 9px; padding-inline: 14px; flex: none; } .tv-pick span { max-width: 44vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cast { display: flex; } .cast svg { width: 24px; height: 24px; }
 button.plain { background: none; color: var(--soft); padding-inline: 8px; }
 :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
 input[type=text], input[type=url], input[type=number] { width: 100%; min-height: 48px; padding: 11px 14px; border-radius: 12px; border: 2px solid var(--line); background: var(--deep); }

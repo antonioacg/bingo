@@ -199,9 +199,17 @@ const voices = (names) => h("div.segment", {}, Object.entries(names).map(([k, na
   onclick: () => { if (k === "off") hush(); keep({ voice: k }); draw(); },
 }, name)));
 
+/** O símbolo que o Google usa para transmitir, cheio quando a TV está ligada ao jogo. */
+function castIcon(on) {
+  const icon = h("i.cast", { "aria-hidden": "true" });
+  icon.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M1 18v3h3c0-1.660-1.340-3-3-3zm0-4v2c2.760 0 5 2.240 5 5h2c0-3.870-3.130-7-7-7zm0-4v2c4.970 0 9 4.030 9 9h2c0-6.080-4.930-11-11-11zM21 3H3c-1.100 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.100 0 2-.9 2-2V5c0-1.100-.9-2-2-2z"/>${on ? '<path d="M19 7H5v1.630c3.960 1.280 7.090 4.410 8.370 8.370H19V7z"/>' : ""}</svg>`;
+  return icon;
+}
+
 function castButton() {
   if (!native) return null;
-  return h("button", { onclick: () => native("cast") }, cast.state === "on" ? `TV: ${cast.name}` : cast.state === "busy" ? "Conectando…" : "Mostrar na TV");
+  return h("button.tv-pick", { onclick: () => native("cast") }, castIcon(cast.state === "on"),
+    h("span", {}, cast.state === "on" ? `TV: ${cast.name}` : cast.state === "busy" ? "Conectando…" : "Mostrar na TV"));
 }
 
 function cardsTab() {
