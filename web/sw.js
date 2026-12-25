@@ -1,16 +1,18 @@
-// Guarda a tela do anfitrião inteira, para abrir sem rede. O servidor escreve antes daqui VERSION e FILES.
+// Guarda o Bingo instalado inteiro, para abrir sem rede. O servidor escreve antes daqui VERSION e FILES.
 //
-// Uma versão é guardada por completo antes de valer, e só vale quando a anterior fecha: a página
-// nunca mistura arquivos de duas versões nem muda no meio de uma partida.
+// Uma versão é guardada por completo antes de valer, e só vale quando a página inicial abre de novo:
+// nunca se misturam arquivos de duas versões nem se troca no meio de uma partida.
 const NAME = `bingo-${VERSION}`;
 
 addEventListener("install", (e) => e.waitUntil(
-  caches.open(NAME).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "no-cache" }))))));
+  caches.open(NAME).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))));
 
 addEventListener("activate", (e) => e.waitUntil((async () => {
   for (const old of await caches.keys()) if (old.startsWith("bingo-") && old !== NAME) await caches.delete(old);
   await clients.claim();
 })()));
+
+addEventListener("message", (e) => e.data === "now" && skipWaiting());
 
 addEventListener("fetch", (e) => {
   if (e.request.method === "GET" && new URL(e.request.url).origin === location.origin) e.respondWith(answer(e.request));

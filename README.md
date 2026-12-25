@@ -21,8 +21,8 @@ A TV pode mostrar o jogo de dois jeitos:
 - Sem registro no Google: o iPhone desenha o painel e manda uma imagem a cada mudança ao receiver padrão do Cast.
 - Com registro: `CAST_APP=114CC632 ./build.sh ios ENDEREÇO` (o código é público e aponta para `https://bingo.net.aac.gd/tv`). O Chromecast abre `ENDEREÇO/tv` e o iPhone manda cada mudança direto a ela.
 
-O anfitrião também roda no navegador, em `/host.html`, e pode ser instalado na tela de início. Depois da primeira vez abre sem rede.
-Lá não há Chromecast nem foto de cartela. Fora de casa, cole o endereço com passe na aba Sala.
+A página inicial pode ser instalada na tela de início e, depois da primeira vez, abre sem rede. Dela se entra em uma sala ou se comanda o jogo.
+No navegador não há Chromecast nem foto de cartela. Fora de casa, cole o endereço com passe na aba Sala.
 
 ## Roadmap
 

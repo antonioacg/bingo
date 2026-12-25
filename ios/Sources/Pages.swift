@@ -12,7 +12,7 @@ final class Pages: NSObject, WKURLSchemeHandler {
 
     func webView(_: WKWebView, start task: WKURLSchemeTask) {
         let url = task.request.url!
-        let file = Bundle.main.bundleURL.appendingPathComponent("web" + url.path)
+        let file = Bundle.main.bundleURL.appendingPathComponent("web" + (url.path.count > 1 ? url.path : "/index.html"))
         let data = try? Data(contentsOf: file)
         let headers = ["Content-Type": Self.types[file.pathExtension] ?? "application/octet-stream", "Content-Length": "\(data?.count ?? 0)"]
         task.didReceive(HTTPURLResponse(url: url, statusCode: data == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: headers)!)

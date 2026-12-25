@@ -127,7 +127,7 @@ fn app(web: PathBuf) -> Router {
         .with_state(Rooms::default())
 }
 
-/// O service worker do anfitrião com a lista do que guardar e uma versão que muda com qualquer arquivo.
+/// O service worker com a lista do que guardar e uma versão que muda com qualquer arquivo.
 fn worker(web: &std::path::Path) -> String {
     let (mut files, mut hash) = (vec![], Sha256::new());
     for dir in ["", "voice/"] {
@@ -142,8 +142,9 @@ fn worker(web: &std::path::Path) -> String {
     for f in &files {
         hash = hash.chain_update(f).chain_update(std::fs::read(web.join(f)).unwrap_or_default());
     }
-    // Do convidado e da TV, só o que o anfitrião também usa.
-    files.retain(|f| !["index.html", "guest.js", "tv.html", "tv.js", "sw.js"].contains(&f.as_str()));
+    files.retain(|f| !["tv.html", "tv.js", "sw.js"].contains(&f.as_str()));
+    // A página inicial é pedida pela pasta, não pelo nome do arquivo.
+    files.iter_mut().filter(|f| *f == "index.html").for_each(|f| *f = "./".into());
     let code = std::fs::read_to_string(web.join("sw.js")).unwrap_or_default();
     format!("const VERSION = \"{}\";\nconst FILES = {};\n{code}", &B64.encode(hash.finalize())[..16], json!(files))
 }

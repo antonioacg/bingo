@@ -6,7 +6,7 @@ import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { after, before, test } from "node:test";
-import { chromium, webkit } from "playwright";
+import { chromium, devices, webkit } from "playwright";
 
 const root = new URL("..", import.meta.url).pathname;
 const shots = `${root}build/shots`;
@@ -510,21 +510,22 @@ test("a página da TV no Chromecast desenha o que o iPhone manda, sem entrar na 
   await server.stop();
 });
 
-test("o anfitrião instalado abre e joga sem rede, e a versão nova só vale na próxima vez", { timeout: 60_000 }, async () => {
+test("o Bingo instalado abre pela página inicial e joga sem rede, e a versão nova não interrompe a partida", { timeout: 60_000 }, async () => {
   const web = mkdtempSync(`${tmpdir()}/bingo-web-`);
   cpSync(`${root}web`, web, { recursive: true });
   let server = await serve(0, web);
   const { port, url } = server;
-  let host = await page("chromium", `${url}/host.html`, { rtc: false });
+  let host = await page("chromium", url, { rtc: false });
   const context = host.context();
-  const sheet = await (await fetch(`${url}/host.webmanifest`)).json();
-  assert.deepEqual([sheet.display, sheet.start_url, sheet.scope], ["standalone", "host.html", "host.html"]);
+  const sheet = await (await fetch(`${url}/app.webmanifest`)).json();
+  assert.deepEqual([sheet.display, sheet.start_url, sheet.scope], ["standalone", "./", "./"]);
   for (const { src } of sheet.icons) assert.ok((await fetch(`${url}/${src}`)).ok, src);
   await host.evaluate(() => navigator.serviceWorker.ready.then(() => navigator.serviceWorker.controller || new Promise((ok) => (navigator.serviceWorker.oncontrollerchange = ok))));
 
   // Servidor desligado: reabre, sorteia e fala.
   await server.stop();
   await host.reload();
+  await press(host.getByRole("link", { name: "Abrir minha sala" }));
   await press(button(host, "Começar"));
   await press(button(host, "Sortear bola"));
   await host.getByText("1 de 75 bolas").waitFor();
@@ -538,29 +539,35 @@ test("o anfitrião instalado abre e joga sem rede, e a versão nova só vale na 
   assert.deepEqual([whole[0], part[0], part[1]], [true, 206, whole[1]]);
 
   // Sai uma versão nova durante o jogo: a página aberta não muda, nem ao recarregar.
+  writeFileSync(`${web}/index.html`, readFileSync(`${web}/index.html`, "utf8").replace("<title>Bingo", "<title>Bingo novo"));
   writeFileSync(`${web}/host.html`, readFileSync(`${web}/host.html`, "utf8").replace("Bingo: anfitrião", "Bingo: versão nova"));
   server = await serve(port, web);
   await host.evaluate(async () => {
-    const r = await navigator.serviceWorker.getRegistration("host.html");
+    const r = await navigator.serviceWorker.getRegistration();
     await r.update();
     while (!r.waiting) await new Promise((ok) => setTimeout(ok, 50));
   });
   await host.reload();
   assert.equal(await host.title(), "Bingo: anfitrião");
-  // O convidado nunca passa por ela.
-  const guest = await context.newPage();
-  await guest.goto(url);
-  assert.equal(await guest.evaluate(() => navigator.serviceWorker.controller), null);
-  await host.close();
-  await guest.evaluate(async () => {
-    const r = await navigator.serviceWorker.getRegistration("host.html");
-    while (r.waiting || r.active?.state !== "activated") await new Promise((ok) => setTimeout(ok, 50));
-  });
-  host = await context.newPage();
-  await host.goto(`${url}/host.html`);
-  assert.equal(await host.title(), "Bingo: versão nova");
+  // A página inicial é onde ela assume, mesmo com a mesma aba aberta o tempo todo.
+  await press(button(host, "Sala"));
+  await press(button(host, "Voltar ao início"));
+  await press(button(host, "Sair"));
+  await host.waitForFunction(() => document.title === "Bingo novo");
+  await press(host.getByRole("link", { name: "Abrir minha sala" }));
+  await host.waitForFunction(() => document.title === "Bingo: versão nova");
   await host.getByText("1 de 75 bolas").waitFor();
-  assert.deepEqual(await host.evaluate(async () => (await caches.keys()).length), 1);
+  await host.evaluate(async () => { while ((await caches.keys()).length > 1) await new Promise((ok) => setTimeout(ok, 50)); });
+  const fragment = await host.evaluate(async () => (await import("./engine.js")).call("view").fragment);
+  // Volta à página inicial; quem só abre um convite não baixa nada disso.
+  await press(button(host, "Sala"));
+  await press(button(host, "Voltar ao início"));
+  await press(button(host, "Sair"));
+  await host.getByLabel("Número da sala").waitFor();
+  const guest = await page("webkit", `${url}/#${fragment}`, { rtc: false });
+  await guest.getByLabel("Seu nome").waitFor();
+  assert.equal(await guest.getByLabel("Número da sala").count(), 0);
+  assert.equal(await guest.evaluate(async () => (await navigator.serviceWorker?.getRegistrations())?.length ?? 0), 0);
   await server.stop();
   rmSync(web, { recursive: true });
 });
@@ -638,5 +645,81 @@ test("o anfitrião joga com a própria cartela, e no sorteio do app ninguém esc
   await press(button(host, "Sala"));
   assert.equal(await host.locator(".people li").filter({ hasText: "Antônio" }).count(), 0);
   assert.deepEqual(all.flatMap((p) => p.errors), []);
+  await server.stop();
+});
+
+test("no app, quem só quer jogar entra pelo número, sai e volta à mesma cartela", { timeout: 60_000 }, async () => {
+  // As páginas moram no app; o orquestrador é outro endereço.
+  const [inside, server] = [await serve(), await serve()];
+  const host = await page("chromium", `${server.url}/host.html`, { rtc: false });
+  await press(button(host, "Sala"));
+  const number = (await host.locator(".number").textContent()).trim();
+  const bia = await page("webkit", "about:blank", { rtc: false });
+  await app(bia, server.url);
+  await bia.goto(inside.url);
+  assert.equal(await bia.locator(".install").count(), 0);
+  await bia.getByLabel("Seu nome").fill("Bia");
+  await bia.getByLabel("Número da sala").fill(number);
+  await press(button(bia, "Entrar na sala"));
+  await bia.locator(".card").waitFor();
+  const card = await column(bia, 0);
+  await press(button(bia, "Sair da sala"));
+  await press(button(bia, "Sair"));
+  await press(button(bia, "Voltar à última sala"));
+  await bia.locator(".card").waitFor();
+  assert.deepEqual(await column(bia, 0), card);
+  // Comandar pelo app parte da mesma página, e sair no meio do jogo avisa.
+  await press(button(bia, "Sair da sala"));
+  await press(button(bia, "Sair"));
+  await press(bia.getByRole("link", { name: "Abrir minha sala" }));
+  await press(button(bia, "Começar"));
+  await press(button(bia, "Sala"));
+  await bia.getByText("Ligado", { exact: true }).waitFor();
+  await press(button(bia, "Voltar ao início"));
+  await bia.getByText("O jogo fica parado até você voltar.").waitFor();
+  await press(button(bia, "Sair"));
+  await bia.getByLabel("Número da sala").waitFor();
+  assert.deepEqual([...host.errors, ...bia.errors], []);
+  await Promise.all([inside.stop(), server.stop()]);
+});
+
+test("o aviso para instalar aparece só no navegador e respeita o agora não", { timeout: 60_000 }, async () => {
+  const server = await serve(), aviso = ".install";
+  const open = async (kind, options, script) => {
+    const context = await browsers[kind].newContext({ viewport: { width: 390, height: 844 }, ...options });
+    if (script) await context.addInitScript(script);
+    const p = await context.newPage();
+    p.touch = kind === "webkit";
+    p.errors = [];
+    p.on("pageerror", (e) => p.errors.push(String(e)));
+    await p.goto(server.url);
+    await p.getByLabel("Número da sala").waitFor();
+    return p;
+  };
+  // iPhone: mostra onde tocar; adiado, não volta tão cedo.
+  const phone = { userAgent: devices["iPhone 15"].userAgent, hasTouch: true };
+  const safari = await open("webkit", phone);
+  await safari.locator(aviso).getByText("Adicionar à Tela de Início").waitFor();
+  await safari.screenshot({ path: `${shots}/instalar-iphone.png` });
+  await press(button(safari, "Agora não"));
+  await safari.reload();
+  await safari.getByLabel("Número da sala").waitFor();
+  assert.equal(await safari.locator(aviso).count(), 0);
+  // Na janela dentro de outro app não dá para instalar: manda abrir no navegador.
+  const inside = await open("webkit", { ...phone, userAgent: phone.userAgent.replace(/Version.*/, "Mobile/15E148 Instagram 400.0") });
+  await inside.locator(aviso).getByText("Abra esta página no navegador").waitFor();
+  // Já instalado: nada.
+  const installed = await open("webkit", phone, () => Object.defineProperty(navigator, "standalone", { value: true }));
+  assert.equal(await installed.locator(aviso).count(), 0);
+  // Android: um toque abre a instalação do próprio navegador.
+  const android = await open("chromium", {});
+  assert.equal(await android.locator(aviso).count(), 0);
+  await android.evaluate(() => dispatchEvent(Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: () => (window.asked = true), userChoice: Promise.resolve({ outcome: "accepted" }) })));
+  await android.locator(aviso).waitFor();
+  await android.screenshot({ path: `${shots}/instalar-android.png` });
+  await press(button(android, "Instalar"));
+  await android.locator(aviso).waitFor({ state: "detached" });
+  assert.equal(await android.evaluate(() => window.asked), true);
+  assert.deepEqual([safari, inside, installed, android].flatMap((p) => p.errors), []);
   await server.stop();
 });
