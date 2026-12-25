@@ -175,7 +175,7 @@ function roomTab() {
       : h("p", {}, "Sem orquestrador, só dá para jogar com cartelas de papel e a TV."),
     h("section", {}, h("h2", {}, "Conexões"), h("ul.people", {},
       h("li", {}, "Orquestrador", h(`span.link.${view.relay ? "direct" : "off"}`, {}, view.relay ? "Ligado" : "Desligado")),
-      view.people.map((p) => h("li", {}, p.name, h(`span.link.${p.link.path}`, {}, linkText(p.link) + (p.link.path === "relay" && p.link.trying ? " · tentando direta" : "")))),
+      view.people.map((p) => h("li", {}, p.name + (p.out ? " (de fora)" : ""), h(`span.link.${p.link.path}`, {}, linkText(p.link) + (p.link.path === "relay" && p.link.trying ? " · tentando direta" : "")))),
       !view.people.length && h("li", {}, h("p", {}, "Ninguém entrou ainda.")))),
     h("section.stack", {}, h("h2", {}, "Cartelas por convidado"),
       h("div.segment", {}, per.map((n) => h("button", { "aria-pressed": String(view.per_player === n), onclick: () => send("cards_per_player", { n }) }, String(n))))),

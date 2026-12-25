@@ -548,3 +548,62 @@ fn numero_da_sala_entrega_o_convite_e_resiste_a_palpites() {
         assert!(bingo_core::number::digits(bad).is_none());
     }
 }
+
+fn away(n: &Net, name: &str) -> (bool, bool) {
+    let host = n.view("host")["people"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["out"] == true;
+    (n.view(name)["out"] == true, host)
+}
+
+#[test]
+fn ficar_de_fora_vale_para_uma_partida() {
+    let mut n = party(14);
+    n.cmd("Bia", json!({"op": "sit_out", "on": true}));
+    n.run(300);
+    assert_eq!((away(&n, "Bia"), away(&n, "Caio")), ((true, true), (false, false)));
+    // De fora não ganha, nem com a cartela fechada.
+    n.balls(75);
+    let code = n.view("Bia")["cards"][0]["code"].clone();
+    n.cmd("Bia", json!({"op": "claim", "code": code}));
+    n.run(300);
+    assert!(n.nodes["Bia"].out.iter().any(|o| matches!(o, Out::Notice { ok: false, text } if text.contains("de fora"))));
+    // Mudou de ideia: volta na mesma partida, com a mesma cartela.
+    n.cmd("Bia", json!({"op": "sit_out", "on": false}));
+    n.run(300);
+    assert_eq!(away(&n, "Bia"), (false, false));
+    n.cmd("Bia", json!({"op": "claim", "code": code}));
+    n.run(300);
+    assert_eq!(n.view("tv")["game"]["prizes"][0]["winners"][0]["name"], "Bia");
+
+    // Entre partidas pula a próxima e, na seguinte, volta sozinha.
+    n.cmd("host", json!({"op": "end"}));
+    n.run(300);
+    n.cmd("Bia", json!({"op": "sit_out", "on": true}));
+    n.run(300);
+    n.new_game();
+    n.run(300);
+    assert_eq!(away(&n, "Bia"), (true, true));
+    n.cmd("host", json!({"op": "end"}));
+    n.new_game();
+    n.run(300);
+    assert_eq!(away(&n, "Bia"), (false, false));
+}
+
+#[test]
+fn ficar_de_fora_chega_mesmo_com_perda_e_sobrevive_a_recarregar() {
+    for seed in 20..60 {
+        let mut n = party(seed);
+        (n.loss, n.dup, n.jitter) = (30, 30, 1_500);
+        for on in [true, false, true] {
+            n.cmd("Bia", json!({"op": "sit_out", "on": on}));
+            n.run(200);
+        }
+        n.run(40_000);
+        assert_eq!(away(&n, "Bia"), (true, true), "semente {seed}");
+        let saved = n.nodes["Bia"].e.save();
+        n.disconnect("Bia", true);
+        n.nodes.remove("Bia");
+        n.add("Bia", Engine::restore([7; 32], &saved, true, n.now).unwrap());
+        n.run(20_000);
+        assert_eq!(away(&n, "Bia"), (true, true), "semente {seed}");
+    }
+}
