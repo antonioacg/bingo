@@ -9,7 +9,7 @@ async fn main() -> std::io::Result<()> {
     // Não há nada a salvar: ao receber o aviso de desligar (Ctrl+C ou Kubernetes), sai na hora.
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
-        done = axum::serve(listener, bingo_server::app(web.into())) => done,
+        done = bingo_server::listen(listener, web.into()) => done,
         _ = term.recv() => Ok(()),
         _ = tokio::signal::ctrl_c() => Ok(()),
     }

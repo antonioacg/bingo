@@ -13,7 +13,7 @@ const ROOM: &str = "0123456789abcdef0123456789abcdef";
 async fn start() -> String {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap().to_string();
-    tokio::spawn(async move { axum::serve(l, bingo_server::app("../web".into())).await });
+    tokio::spawn(async move { bingo_server::listen(l, "../web".into()).await });
     addr
 }
 async fn next(ws: &mut Ws) -> Option<Value> {
@@ -26,7 +26,11 @@ async fn send(ws: &mut Ws, v: Value) {
     ws.send(Message::Text(v.to_string().into())).await.unwrap();
 }
 async fn open(addr: &str, room: &str, key: u8, signed_room: &str) -> (Ws, Option<Value>) {
-    let (mut ws, _) = connect_async(format!("ws://{addr}/room/{room}")).await.unwrap();
+    // Pouco espaço para receber, para o teste de quem não lê.
+    let tcp = tokio::net::TcpSocket::new_v4().unwrap();
+    tcp.set_recv_buffer_size(16 * 1024).unwrap();
+    let tcp = MaybeTlsStream::Plain(tcp.connect(addr.parse().unwrap()).await.unwrap());
+    let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://{addr}/room/{room}"), tcp).await.unwrap();
     let n = next(&mut ws).await.unwrap()["n"].as_str().unwrap().to_string();
     let sk = SigningKey::from_bytes(&[key; 32]);
     let sig = sk.sign(format!("bingo/relay\n{n}\n{signed_room}").as_bytes());
@@ -145,4 +149,46 @@ async fn numero_leva_a_visita_so_ao_dono() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let (mut v, _) = connect_async(format!("ws://{addr}/number/0042")).await.unwrap();
     assert_eq!(next(&mut v).await.unwrap()["t"], "unknown");
+}
+
+#[tokio::test]
+async fn pedido_que_nao_termina_e_desligado() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let addr = start().await;
+    let mut slow = TcpStream::connect(&addr).await.unwrap();
+    slow.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n").await.unwrap();
+    let mut idle = TcpStream::connect(&addr).await.unwrap();
+    idle.write_all(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap();
+    for s in [&mut slow, &mut idle] {
+        timeout(Duration::from_secs(13), s.read_to_end(&mut vec![])).await.expect("ainda aberta").ok();
+    }
+}
+
+#[tokio::test]
+async fn quem_nao_le_e_desligado_e_os_outros_seguem() {
+    let addr = start().await;
+    let (mut a, _) = open(&addr, ROOM, 1, ROOM).await;
+    let (_stuck, _) = open(&addr, ROOM, 2, ROOM).await;
+    let stuck_id = next(&mut a).await.unwrap()["id"].as_str().unwrap().to_string();
+    let (mut c, _) = open(&addr, ROOM, 3, ROOM).await;
+    let c_id = next(&mut a).await.unwrap()["id"].as_str().unwrap().to_string();
+    let big = "x".repeat(60_000);
+    for i in 0..200 {
+        send(&mut a, json!({"t": "msg", "to": [stuck_id], "d": big})).await;
+        if i % 50 == 0 {
+            send(&mut a, json!({"t": "msg", "to": [c_id], "d": "oi"})).await;
+            assert_eq!(next(&mut c).await.unwrap()["d"], "oi");
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let left = timeout(Duration::from_secs(14), async {
+        loop {
+            send(&mut a, json!({"t": "ping"})).await;
+            if next(&mut a).await.unwrap() == json!({"t": "leave", "id": stuck_id}) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    });
+    left.await.expect("a conexão parada continuou na sala");
 }

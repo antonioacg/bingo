@@ -12,17 +12,26 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
+use hyper_util::{rt::{TokioIo, TokioTimer}, service::TowerToHyperService};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
-use tokio::{sync::mpsc, time::timeout};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::Duration};
+use tokio::{net::TcpListener, sync::{Semaphore, mpsc}, time::timeout};
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
-const MAX_FRAME: usize = 128 * 1024;
+const MAX_FRAME: usize = 64 * 1024;
 const MAX_PEERS: usize = 120;
 const MAX_ROOMS: usize = 2_000;
 const MAX_VISITORS: usize = 4;
 const QUEUE: usize = 256;
+/// Bytes à espera de um participante, e de todos juntos: quem não lê não pode encher a memória.
+const MAX_WAITING: usize = 256 * 1024;
+const MAX_WAITING_ALL: usize = 16 * 1024 * 1024;
+const MAX_SOCKETS: usize = 1_000;
+/// Com as que só pedem páginas. Sobra lugar para o /health mesmo com as salas cheias.
+const MAX_CONNECTIONS: usize = 1_500;
+/// Tempo para uma mensagem sair; depois disso a conexão está parada.
+const STUCK: Duration = Duration::from_secs(10);
 const SILENT: Duration = Duration::from_secs(20);
 /// Balde de fichas por conexão.
 const PER_SECOND: f64 = 60.0;
@@ -30,7 +39,37 @@ const BURST: f64 = 240.0;
 
 struct Peer {
     conn: u64,
-    tx: mpsc::Sender<Arc<str>>,
+    tx: Queue,
+}
+
+/// Bytes na fila; devolve a conta ao sair, de qualquer jeito que saia.
+struct Queued {
+    text: Arc<str>,
+    mine: Arc<AtomicUsize>,
+    all: Arc<AtomicUsize>,
+}
+impl Drop for Queued {
+    fn drop(&mut self) {
+        self.mine.fetch_sub(self.text.len(), Ordering::Relaxed);
+        self.all.fetch_sub(self.text.len(), Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone)]
+struct Queue {
+    tx: mpsc::Sender<Queued>,
+    mine: Arc<AtomicUsize>,
+    all: Arc<AtomicUsize>,
+}
+impl Queue {
+    /// Sem lugar, a mensagem se perde: o motor percebe a lacuna e pede de novo.
+    fn push(&self, text: Arc<str>) -> bool {
+        let n = text.len();
+        let mine = self.mine.fetch_add(n, Ordering::Relaxed) + n;
+        let all = self.all.fetch_add(n, Ordering::Relaxed) + n;
+        let q = Queued { text, mine: self.mine.clone(), all: self.all.clone() };
+        mine <= MAX_WAITING && all <= MAX_WAITING_ALL && self.tx.try_send(q).is_ok()
+    }
 }
 #[derive(Default)]
 struct Lobby {
@@ -39,12 +78,35 @@ struct Lobby {
     numbers: HashMap<String, (String, String, u64)>,
     /// Quem digitou um número e espera o anfitrião responder, com o número que chamou.
     visitors: HashMap<String, (String, mpsc::Sender<Arc<str>>)>,
+    waiting: Arc<AtomicUsize>,
 }
 type Rooms = Arc<Mutex<Lobby>>;
 
 static CONN: AtomicU64 = AtomicU64::new(1);
+static SOCKETS: Semaphore = Semaphore::const_new(MAX_SOCKETS);
 
-pub fn app(web: PathBuf) -> Router {
+/// Como `axum::serve`, mas desliga quem não termina de pedir e limita as conexões abertas.
+pub async fn listen(listener: TcpListener, web: PathBuf) -> std::io::Result<()> {
+    let app = app(web);
+    let places = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    loop {
+        let place = places.clone().acquire_owned().await.unwrap();
+        let Ok((io, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        let _ = io.set_nodelay(true);
+        let app = TowerToHyperService::new(app.clone());
+        tokio::spawn(async move {
+            let mut http = hyper::server::conn::http1::Builder::new();
+            http.timer(TokioTimer::new()).header_read_timeout(STUCK);
+            let _ = http.serve_connection(TokioIo::new(io), app).with_upgrades().await;
+            drop(place);
+        });
+    }
+}
+
+fn app(web: PathBuf) -> Router {
     // Sem scripts de fora, e o link da sala nunca vai em cabeçalhos. A página da TV precisa da biblioteca do Cast.
     let csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; \
                img-src 'self' data: blob:; connect-src 'self' ws: wss: https:; frame-ancestors 'none'; base-uri 'none'";
@@ -66,14 +128,18 @@ async fn room(Path(id): Path<String>, State(rooms): State<Rooms>, ws: WebSocketU
     if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    ws.max_message_size(MAX_FRAME).on_upgrade(move |s| async move {
+    let Ok(open) = SOCKETS.try_acquire() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    ws.max_message_size(MAX_FRAME).read_buffer_size(4096).on_upgrade(move |s| async move {
+        let _open = open;
         let _ = serve(s, id, rooms).await;
     })
 }
 
 /// Quem digitou o número da sala troca até duas mensagens com o anfitrião, sem entrar na sala.
 async fn visit(Path(n): Path<String>, State(rooms): State<Rooms>, ws: WebSocketUpgrade) -> Response {
-    ws.max_message_size(1024).on_upgrade(move |mut ws| async move {
+    let Ok(open) = SOCKETS.try_acquire() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    ws.max_message_size(1024).read_buffer_size(1024).on_upgrade(move |mut ws| async move {
+        let _open = open;
         let id = CONN.fetch_add(1, Ordering::Relaxed).to_string();
         let (tx, mut rx) = mpsc::channel(2);
         let refused = {
@@ -92,7 +158,7 @@ async fn visit(Path(n): Path<String>, State(rooms): State<Rooms>, ws: WebSocketU
             let _ = ws.send(Message::Text(why.into())).await;
             return;
         }
-        let _ = timeout(Duration::from_secs(20), async {
+        let _ = timeout(STUCK, async {
             for _ in 0..2 {
                 let Some(Ok(Message::Text(d))) = ws.recv().await else { return };
                 if !knock(&rooms, &n, &id, &d) {
@@ -117,7 +183,7 @@ fn knock(rooms: &Rooms, n: &str, id: &str, d: &str) -> bool {
     let l = rooms.lock().unwrap();
     let Some((room, peer, _)) = l.numbers.get(n) else { return false };
     let text = json!({"t": "visit", "v": id, "d": d}).to_string();
-    l.rooms.get(room).and_then(|r| r.get(peer)).is_some_and(|p| p.tx.try_send(text.into()).is_ok())
+    l.rooms.get(room).and_then(|r| r.get(peer)).is_some_and(|p| p.tx.push(text.into()))
 }
 
 /// Dá um número livre, de preferência o que o participante já tinha.
@@ -167,21 +233,28 @@ async fn serve(ws: WebSocket, room: String, rooms: Rooms) -> Option<()> {
     let me = authenticate(&first, &nonce, &room)?;
 
     let conn = CONN.fetch_add(1, Ordering::Relaxed);
-    let (tx, mut rx) = mpsc::channel::<Arc<str>>(QUEUE);
+    let (tx, mut rx) = mpsc::channel::<Queued>(QUEUE);
+    let tx = Queue { tx, mine: Arc::default(), all: rooms.lock().unwrap().waiting.clone() };
     if !enter(&rooms, &room, &me, conn, tx.clone()) {
         return None;
     }
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
-            if sink.send(Message::Text(m.as_ref().into())).await.is_err() {
-                break;
+            if !matches!(timeout(STUCK, sink.send(Message::Text(m.text.as_ref().into()))).await, Ok(Ok(()))) {
+                return;
             }
         }
         let _ = sink.close().await;
     });
 
     let (mut tokens, mut last) = (BURST, tokio::time::Instant::now());
-    while let Ok(Some(Ok(m))) = timeout(SILENT, stream.next()).await {
+    loop {
+        // Se a escrita parou, a conexão acabou, mesmo que ainda chegue algo.
+        let m = tokio::select! {
+            m = timeout(SILENT, stream.next()) => m,
+            _ = &mut writer => break,
+        };
+        let Ok(Some(Ok(m))) = m else { break };
         let now = tokio::time::Instant::now();
         tokens = (tokens + (now - last).as_secs_f64() * PER_SECOND).min(BURST) - 1.0;
         last = now;
@@ -193,7 +266,7 @@ async fn serve(ws: WebSocket, room: String, rooms: Rooms) -> Option<()> {
                 let Ok(v) = serde_json::from_str::<Value>(&t) else { break };
                 match v["t"].as_str() {
                     Some("ping") => {
-                        let _ = tx.try_send(r#"{"t":"pong"}"#.into());
+                        tx.push(r#"{"t":"pong"}"#.into());
                     }
                     Some("msg") => {
                         if !forward(&rooms, &room, &me, conn, &v) {
@@ -202,7 +275,7 @@ async fn serve(ws: WebSocket, room: String, rooms: Rooms) -> Option<()> {
                     }
                     Some("number") => {
                         if let Some(n) = number(&rooms, &room, &me, conn, v["want"].as_str()) {
-                            let _ = tx.try_send(json!({"t": "number", "n": n}).to_string().into());
+                            tx.push(json!({"t": "number", "n": n}).to_string().into());
                         }
                     }
                     Some("visit") => {
@@ -223,19 +296,20 @@ async fn serve(ws: WebSocket, room: String, rooms: Rooms) -> Option<()> {
     }
     leave(&rooms, &room, &me, conn);
     drop(tx);
-    let _ = timeout(Duration::from_secs(2), writer).await;
+    if !writer.is_finished() && timeout(Duration::from_secs(2), &mut writer).await.is_err() {
+        writer.abort();
+    }
     Some(())
 }
 
 fn tell(peers: &HashMap<String, Peer>, except: &str, v: Value) {
     let text: Arc<str> = v.to_string().into();
     for (_, p) in peers.iter().filter(|(id, _)| *id != except) {
-        // Fila cheia: o motor percebe a lacuna e pede de novo.
-        let _ = p.tx.try_send(text.clone());
+        p.tx.push(text.clone());
     }
 }
 
-fn enter(rooms: &Rooms, room: &str, me: &str, conn: u64, tx: mpsc::Sender<Arc<str>>) -> bool {
+fn enter(rooms: &Rooms, room: &str, me: &str, conn: u64, tx: Queue) -> bool {
     let rooms = &mut rooms.lock().unwrap().rooms;
     if !rooms.contains_key(room) && rooms.len() >= MAX_ROOMS {
         return false;
@@ -245,7 +319,7 @@ fn enter(rooms: &Rooms, room: &str, me: &str, conn: u64, tx: mpsc::Sender<Arc<st
         return false;
     }
     let others: Vec<&String> = peers.keys().filter(|id| *id != me).collect();
-    let _ = tx.try_send(json!({"t": "ready", "peers": others}).to_string().into());
+    tx.push(json!({"t": "ready", "peers": others}).to_string().into());
     // A conexão nova do mesmo participante toma o lugar da antiga, cuja fila se fecha aqui.
     peers.insert(me.into(), Peer { conn, tx });
     tell(peers, me, json!({"t": "join", "id": me}));
@@ -279,7 +353,7 @@ fn forward(rooms: &Rooms, room: &str, me: &str, conn: u64, v: &Value) -> bool {
     to.dedup();
     for id in to {
         if let Some(p) = peers.get(id) {
-            let _ = p.tx.try_send(text.clone());
+            p.tx.push(text.clone());
         }
     }
     true

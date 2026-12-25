@@ -24,7 +24,7 @@ export function call(fn, args = {}) {
 export const seed = () =>
   btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 
-/** Troca o número da sala pelo convite (a parte do link depois do `#`), ou `null` se o número não vale. */
+/** Troca o número da sala pelo convite (a parte do link depois do `#`), `null` se o número não vale ou "closed" se houve palpites demais. */
 export async function invitation(server, number) {
   // Muita gente digitando ao mesmo tempo entra em pequenos grupos.
   for (const until = Date.now() + 30_000; Date.now() < until; ) {
@@ -45,6 +45,7 @@ function knock(server, number) {
     ws.onclose = ws.onerror = () => end(null);
     ws.onmessage = (e) => {
       if (e.data.startsWith("{")) return end(JSON.parse(e.data).t === "busy" ? "busy" : null);
+      if (e.data === "closed") return end("closed");
       const entered = call("enter", { reply: e.data });
       if (entered) ws.send(entered.d);
       end(entered?.fragment ?? null);
