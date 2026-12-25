@@ -27,7 +27,7 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
         rehearse()
         #endif
         Caster.shared.changed = { [weak self] state, name in
-            if state == "on" { self?.tv.reset() }
+            if state == "on", Caster.page == nil { self?.tv.reset() }
             self?.tell(["cast": ["state": state, "name": name]])
         }
         web.load(URLRequest(url: URL(string: "bingo://app/host.html")!))
@@ -61,7 +61,9 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
         case "say": speaker.say(body["name"] as? String ?? "", now: body["now"] as? Bool ?? false)
         case "hush": speaker.hush()
         case "cast": Caster.shared.pick()
-        case "tv": tv.show(body["view"] ?? NSNull(), invite: body["invite"] as? String)
+        case "tv":
+            let view = body["view"] ?? NSNull(), invite = body["invite"] as? String
+            if Caster.page == nil { tv.show(view, invite: invite) } else { Caster.shared.send(["view": view, "invite": invite ?? NSNull()]) }
         case "photo":
             guard let image = await camera.take() else { return (NSNull(), nil) }
             return (await Task.detached { CardReader.read(image) }.value, nil)

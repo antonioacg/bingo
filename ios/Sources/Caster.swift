@@ -1,22 +1,32 @@
 import GoogleCast
 
-/// Conexão com o Chromecast pelo receiver padrão, que é gratuito.
-final class Caster: NSObject, GCKSessionManagerListener {
+/// Conexão com o Chromecast. Com um código de registro (`CAST_APP` em build.sh) a TV abre a nossa página
+/// `/tv` e recebe cada mudança direto daqui; sem ele, usa o receiver padrão, que só mostra imagens.
+final class Caster: NSObject, GCKSessionManagerListener, GCKGenericChannelDelegate {
     static let shared = Caster()
+    static let page = Bundle.main.object(forInfoDictionaryKey: "CastReceiver") as? String
+    private let channel = GCKGenericChannel(namespace: "urn:x-cast:app.bingo")
     /// Estado ("none", "busy" ou "on") e nome da TV.
     var changed: ((String, String) -> Void)?
 
     static func start() {
-        let options = GCKCastOptions(discoveryCriteria: GCKDiscoveryCriteria(applicationID: kGCKDefaultMediaReceiverApplicationID))
+        let options = GCKCastOptions(discoveryCriteria: GCKDiscoveryCriteria(applicationID: page ?? kGCKDefaultMediaReceiverApplicationID))
         // O volume da TV fica com o controle dela: a voz sai do iPhone.
         options.physicalVolumeButtonsWillControlDeviceVolume = false
         // A imagem é servida pelo app, então a transmissão continua quando ele volta do segundo plano.
         options.suspendSessionsWhenBackgrounded = false
         GCKCastContext.setSharedInstanceWith(options)
         GCKCastContext.sharedInstance().sessionManager.add(shared)
+        shared.channel.delegate = shared
     }
 
     func pick() { GCKCastContext.sharedInstance().presentCastDialog() }
+
+    /// Para a nossa página. Se uma mensagem se perder, a próxima já traz o estado inteiro.
+    func send(_ message: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
+        if !channel.sendTextMessage(String(decoding: data, as: UTF8.self), error: nil) { print("TV: não enviou") }
+    }
 
     func show(_ url: URL) {
         guard let client = GCKCastContext.sharedInstance().sessionManager.currentCastSession?.remoteMediaClient else { return }
@@ -30,8 +40,14 @@ final class Caster: NSObject, GCKSessionManagerListener {
     private func tell(_ state: String, _ session: GCKSession? = nil) { changed?(state, session?.device.friendlyName ?? "TV") }
 
     func sessionManager(_: GCKSessionManager, willStart session: GCKCastSession) { tell("busy", session) }
-    func sessionManager(_: GCKSessionManager, didStart session: GCKCastSession) { tell("on", session) }
-    func sessionManager(_: GCKSessionManager, didResumeCastSession session: GCKCastSession) { tell("on", session) }
+    func sessionManager(_: GCKSessionManager, didStart session: GCKCastSession) { ready(session) }
+    func sessionManager(_: GCKSessionManager, didResumeCastSession session: GCKCastSession) { ready(session) }
+    /// A nossa página só está pronta quando o canal com ela abre.
+    private func ready(_ session: GCKCastSession) {
+        if Self.page == nil { tell("on", session) } else if channel.isConnected { castChannelDidConnect(channel) } else { session.add(channel) }
+    }
+    func castChannelDidConnect(_: GCKGenericChannel) { tell("on", GCKCastContext.sharedInstance().sessionManager.currentCastSession) }
+    func cast(_: GCKGenericChannel, didReceiveTextMessage _: String, withNamespace _: String) {}
     func sessionManager(_: GCKSessionManager, didEnd _: GCKCastSession, withError _: Error?) { tell("none") }
     func sessionManager(_: GCKSessionManager, didFailToStart _: GCKCastSession, withError _: Error) { tell("none") }
 }

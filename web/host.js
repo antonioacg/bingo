@@ -1,4 +1,4 @@
-// Tela do anfitrião. Roda dentro do app do iPhone e também em um navegador comum.
+// Tela do anfitrião. Roda dentro do app do iPhone e também no navegador, onde pode ser instalada.
 import { Session, expiry, load, pass, roomLink } from "./engine.js";
 import { $, LETTERS, PRIZES, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
 import { player } from "./card.js";
@@ -17,16 +17,18 @@ const app = $("#app"), tabs = $("#tabs");
 let tab = "game", view, session, cast = { state: "none" };
 const defaults = { server: native ? await native("server") : location.origin, mode: "75", prizes: null, auto: false, globe: false, interval: 8, voice: "letter" };
 const prefs = { ...defaults, ...JSON.parse((await store.get("prefs")) ?? "{}") };
-if (!native) prefs.server = location.origin;
+// No navegador o orquestrador é sempre o que entregou a página; só o passe pode vir junto.
+if (!native && new URL(prefs.server).origin !== location.origin) prefs.server = location.origin;
 const keep = (change) => {
   Object.assign(prefs, change);
   store.set("prefs", JSON.stringify(prefs));
 };
-/** Com passe quem conecta é o app: a página não pode mandar o cabeçalho que a entrada pede. */
+/** A página não pode mandar o cabeçalho que a entrada pede: no app quem conecta é ele, e no navegador o passe vai em um cookie. */
 const sockets = new Map();
 let opened = 0;
 function connect(url) {
   const token = pass(address());
+  if (!native && token) document.cookie = `bingo_guest=${token}; path=/; max-age=${Math.floor((expiry(address()) - Date.now()) / 1000)}; samesite=lax${location.protocol === "https:" ? "; secure" : ""}`;
   if (!native || !token) return new WebSocket(url);
   const id = ++opened;
   const ws = { readyState: 0, send: (d) => native("socket_send", { id, d }), close: () => native("socket_close", { id }) };
@@ -41,7 +43,7 @@ function connect(url) {
 }
 const send = (op, args) => session.input(op, args);
 /** O endereço em uso: vencido o passe, volta ao de casa. */
-const address = () => (native && expiry(prefs.server) < Date.now() ? defaults.server : prefs.server);
+const address = () => (expiry(prefs.server) < Date.now() ? defaults.server : prefs.server);
 const invite = () => (address() ? roomLink(address(), view.fragment) : null);
 
 await load();
@@ -66,7 +68,8 @@ function toTv(force) {
   const key = JSON.stringify([view.game, view.number, view.people.map((p) => p.link.path)]);
   if (!force && key === sent) return;
   sent = key;
-  native("tv", { view, invite: invite(), voice: prefs.voice });
+  // A cartela do anfitrião não vai para a TV.
+  native("tv", { view: { ...view, me: undefined }, invite: invite() });
 }
 
 // ---- telas ----
@@ -244,11 +247,36 @@ function roomTab() {
     h("section.stack", {}, h("h2", {}, "Cartelas por jogador"),
       h("div.segment", {}, per.map((n) => h("button", { "aria-pressed": String(view.per_player === n), onclick: () => send("cards_per_player", { n }) }, String(n))))),
     voicePicker(),
-    native && h("form.stack", {
-      onsubmit(e) { e.preventDefault(); server.blur(); keep({ server: server.value.trim().replace(/\/+$/, "") }); session.use(address()); draw(); },
+    h("form.stack", {
+      onsubmit(e) {
+        e.preventDefault();
+        server.blur();
+        const typed = server.value.trim().replace(/\/+$/, "");
+        if (!native && (!URL.canParse(typed) || new URL(typed).origin !== location.origin)) return toast(`Aqui o endereço precisa começar com ${location.origin}`, false);
+        keep({ server: typed });
+        session.use(address());
+        draw();
+      },
     }, h("label.field", {}, "Endereço do orquestrador", server), h("button", {}, "Salvar endereço")),
+    installer(),
   ];
 }
+
+// ---- instalação pelo navegador ----
+
+let install;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); install = e; draw(); });
+addEventListener("appinstalled", () => { install = undefined; draw(); });
+function installer() {
+  if (native || matchMedia("(display-mode: standalone)").matches) return null;
+  const apple = /iPhone|iPad/.test(navigator.userAgent);
+  if (!install && !apple) return null;
+  return h("section.stack", {}, h("h2", {}, "Instalar"),
+    install ? h("button", { onclick: () => install.prompt() }, "Pôr o Bingo na tela de início")
+      : h("p", {}, "No Safari, toque em Compartilhar e em “Adicionar à Tela de Início”. O Bingo abre de lá com uma sala nova."));
+}
+// Só depois de a tela estar pronta, para os áudios não disputarem a rede com ela.
+if (!native) navigator.serviceWorker?.register("sw.js", { scope: "host.html" }).catch(() => {});
 
 // ---- conferência ----
 

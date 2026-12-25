@@ -1,9 +1,10 @@
 // O jogo de verdade: orquestrador, motor em WebAssembly e navegadores (Chromium e WebKit, o do iPhone).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import { tmpdir } from "node:os";
 import { after, before, test } from "node:test";
 import { chromium, webkit } from "playwright";
 
@@ -20,8 +21,8 @@ after(() => {
   return Promise.all(Object.values(browsers).map((b) => b.close()));
 });
 
-function serve(port = 0) {
-  const p = spawn(`${root}server/target/release/bingo-server`, [`127.0.0.1:${port}`, `${root}web`]);
+function serve(port = 0, web = `${root}web`) {
+  const p = spawn(`${root}server/target/release/bingo-server`, [`127.0.0.1:${port}`, web]);
   servers.add(p);
   return new Promise((ok) => p.stdout.once("data", (d) => ok({ url: `http://${String(d).trim().split(" ").pop()}`, port: String(d).trim().split(":").pop(), stop: () => new Promise((r) => (p.once("exit", r), p.kill("SIGKILL"))) })));
 }
@@ -477,6 +478,118 @@ test("o QR Code com passe aparece grande na TV", { timeout: 60_000 }, async () =
     game ? assert.equal(dot, null) : assert.ok(dot > 7, `${dot} px por quadradinho`);
   }
   assert.deepEqual(tv.errors, []);
+  await server.stop();
+});
+
+test("a página da TV no Chromecast desenha o que o iPhone manda, sem entrar na sala", { timeout: 60_000 }, async () => {
+  const server = await serve();
+  const context = await browsers.chromium.newContext({ viewport: { width: 1280, height: 720 } });
+  // O lado do Google, de mentira: guarda quem escuta o canal.
+  await context.route("https://www.gstatic.com/**", (r) => r.fulfill({ contentType: "text/javascript", body: `
+    window.cast = { framework: { CastReceiverContext: { getInstance: () => ({
+      addCustomMessageListener: (ns, fn) => (window.phone = (data) => fn({ data }), window.channel = ns),
+      start: (o) => (window.started = o) }) } } };` }));
+  const tv = await context.newPage(), errors = [], sockets = [];
+  tv.on("pageerror", (e) => errors.push(String(e)));
+  tv.on("websocket", (w) => sockets.push(w.url()));
+  await tv.goto(`${server.url}/tv`);
+  await tv.waitForFunction(() => window.started);
+  assert.deepEqual(await tv.evaluate(() => [window.channel, window.started.customNamespaces[window.channel], window.started.disableIdleTimeout]), ["urn:x-cast:app.bingo", "JSON", true]);
+  const invite = `${server.url}/#1.${"a".repeat(22)}.${"b".repeat(43)}`, prizes = [{ prize: "line", winners: [] }];
+  const game = { id: 1, mode: "75", drawn: [], prizes, over: false, auto: false, paused: false, interval: 8 };
+  const tell = (g) => tv.evaluate((m) => window.phone(m), { view: { game: g, people: [], number: "12345678" }, invite });
+  await tell(null);
+  await tv.getByText("1234 5678").waitFor();
+  await tell({ ...game, drawn: [7, 22] });
+  await tv.locator(".spot").getByText("22").waitFor();
+  await tell({ ...game, drawn: [7, 22, 61] });
+  await tv.getByText("3 de 75 bolas").waitFor();
+  await tv.screenshot({ path: `${shots}/tv-chromecast.png` });
+  assert.deepEqual([sockets, errors], [[], []]);
+  await context.close();
+  await server.stop();
+});
+
+test("o anfitrião instalado abre e joga sem rede, e a versão nova só vale na próxima vez", { timeout: 60_000 }, async () => {
+  const web = mkdtempSync(`${tmpdir()}/bingo-web-`);
+  cpSync(`${root}web`, web, { recursive: true });
+  let server = await serve(0, web);
+  const { port, url } = server;
+  let host = await page("chromium", `${url}/host.html`, { rtc: false });
+  const context = host.context();
+  const sheet = await (await fetch(`${url}/host.webmanifest`)).json();
+  assert.deepEqual([sheet.display, sheet.start_url, sheet.scope], ["standalone", "host.html", "host.html"]);
+  for (const { src } of sheet.icons) assert.ok((await fetch(`${url}/${src}`)).ok, src);
+  await host.evaluate(() => navigator.serviceWorker.ready.then(() => navigator.serviceWorker.controller || new Promise((ok) => (navigator.serviceWorker.oncontrollerchange = ok))));
+
+  // Servidor desligado: reabre, sorteia e fala.
+  await server.stop();
+  await host.reload();
+  await press(button(host, "Começar"));
+  await press(button(host, "Sortear bola"));
+  await host.getByText("1 de 75 bolas").waitFor();
+  await host.getByText("Sala", { exact: true }).click();
+  await host.getByText("Desligado").waitFor();
+  const [whole, part] = await host.evaluate(async () => {
+    const all = new Uint8Array(await (await fetch("voice/75-1.mp3")).arrayBuffer());
+    const some = await fetch("voice/75-1.mp3", { headers: { range: "bytes=10-19" } });
+    return [[all.length > 1000, [...all.slice(10, 20)].join()], [some.status, [...new Uint8Array(await some.arrayBuffer())].join()]];
+  });
+  assert.deepEqual([whole[0], part[0], part[1]], [true, 206, whole[1]]);
+
+  // Sai uma versão nova durante o jogo: a página aberta não muda, nem ao recarregar.
+  writeFileSync(`${web}/host.html`, readFileSync(`${web}/host.html`, "utf8").replace("Bingo: anfitrião", "Bingo: versão nova"));
+  server = await serve(port, web);
+  await host.evaluate(async () => {
+    const r = await navigator.serviceWorker.getRegistration("host.html");
+    await r.update();
+    while (!r.waiting) await new Promise((ok) => setTimeout(ok, 50));
+  });
+  await host.reload();
+  assert.equal(await host.title(), "Bingo: anfitrião");
+  // O convidado nunca passa por ela.
+  const guest = await context.newPage();
+  await guest.goto(url);
+  assert.equal(await guest.evaluate(() => navigator.serviceWorker.controller), null);
+  await host.close();
+  await guest.evaluate(async () => {
+    const r = await navigator.serviceWorker.getRegistration("host.html");
+    while (r.waiting || r.active?.state !== "activated") await new Promise((ok) => setTimeout(ok, 50));
+  });
+  host = await context.newPage();
+  await host.goto(`${url}/host.html`);
+  assert.equal(await host.title(), "Bingo: versão nova");
+  await host.getByText("1 de 75 bolas").waitFor();
+  assert.deepEqual(await host.evaluate(async () => (await caches.keys()).length), 1);
+  await server.stop();
+  rmSync(web, { recursive: true });
+});
+
+test("no navegador, o anfitrião cola o passe e convida quem está fora de casa", { timeout: 60_000 }, async () => {
+  const server = await serve(), door = await gate(server.port), pass = ticket(3600);
+  const context = await browsers.webkit.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await context.addCookies([{ name: "bingo_guest", value: ticket(3000), url: door }]);
+  const host = await context.newPage();
+  host.touch = true;
+  await host.goto(`${door}/host.html`);
+  await press(button(host, "Sala"));
+  await host.getByText("Ligado", { exact: true }).waitFor();
+  const field = host.getByLabel("Endereço do orquestrador");
+  await field.fill("https://outro.exemplo/enter#?t=x");
+  await press(button(host, "Salvar endereço"));
+  await host.getByText("Aqui o endereço precisa começar com").waitFor();
+  await field.fill(`${door}/enter#?t=${pass}`);
+  await press(button(host, "Salvar endereço"));
+  await host.getByText("O convite vale até").waitFor();
+  await host.getByText("Ligado", { exact: true }).waitFor();
+  assert.equal((await context.cookies()).find((c) => c.name === "bingo_guest").value, pass);
+  const link = decodeURIComponent(await host.getByRole("link", { name: "Mandar no WhatsApp" }).getAttribute("href")).split(" ").pop();
+  assert.ok(link.startsWith(`${door}/enter#1.`) && link.endsWith(`?t=${pass}`), link);
+  const bia = await page("webkit", link, { rtc: false });
+  await bia.getByLabel("Seu nome").fill("Bia");
+  await press(button(bia, "Entrar na sala"));
+  await bia.locator(".card").waitFor();
+  await context.close();
   await server.stop();
 });
 

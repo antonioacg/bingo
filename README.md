@@ -16,8 +16,20 @@ Bingo de 75 e 90 bolas para jogar em família. O anfitrião usa o app no iPhone;
 ios/build.sh sim http://127.0.0.1:8787    # versão para o simulador
 ```
 
-A TV usa o receiver padrão do Google Cast, que não pede registro: o iPhone desenha o painel e manda uma imagem a cada mudança.
-`web/tv.html` já serve de receiver próprio, se um dia houver registro (US$ 5).
+A TV pode mostrar o jogo de dois jeitos:
+
+- Sem registro no Google: o iPhone desenha o painel e manda uma imagem a cada mudança ao receiver padrão do Cast.
+- Com registro: `CAST_APP=114CC632 ./build.sh ios ENDEREÇO` (o código é público e aponta para `https://bingo.net.aac.gd/tv`). O Chromecast abre `ENDEREÇO/tv` e o iPhone manda cada mudança direto a ela.
+
+O anfitrião também roda no navegador, em `/host.html`, e pode ser instalado na tela de início. Depois da primeira vez abre sem rede.
+Lá não há Chromecast nem foto de cartela. Fora de casa, cole o endereço com passe na aba Sala.
+
+## Roadmap
+
+- Chromecast Audio: a voz do sorteio em uma caixa de som, sem tela.
+- Android TV.
+- Foto da cartela de papel também no navegador.
+- Pacotes de extensão com animações para certas bolas, como os dois patinhos do 22.
 
 ## Kubernetes
 
