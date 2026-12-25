@@ -128,7 +128,8 @@ fn app(web: PathBuf) -> Router {
 /// Quanto falta para vencer o passe com que esta conexão entrou, ou muito tempo se não há passe.
 ///
 /// Quem confere a assinatura é a entrada, antes daqui. Aqui o prazo só serve para encerrar a
-/// conexão que já estava aberta quando ele acaba, então mentir nele não dá nada a ninguém.
+/// conexão que já estava aberta quando ele acaba e recusar as seguintes, já que a entrada tolera
+/// um minuto de atraso. Mentir nele não dá nada a ninguém.
 fn time_left(headers: &HeaderMap) -> Duration {
     let get = |k| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let cookie = get(header::COOKIE).split(';').find_map(|c| c.trim().strip_prefix("bingo_guest="));
@@ -145,15 +146,22 @@ async fn room(Path(id): Path<String>, State(rooms): State<Rooms>, headers: Heade
     if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let left = time_left(&headers);
+    if left.is_zero() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let Ok(open) = SOCKETS.try_acquire() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     ws.max_message_size(MAX_FRAME).read_buffer_size(4096).on_upgrade(move |s| async move {
         let _open = open;
-        let _ = serve(s, id, rooms, time_left(&headers)).await;
+        let _ = serve(s, id, rooms, left).await;
     })
 }
 
 /// Quem digitou o número da sala troca até duas mensagens com o anfitrião, sem entrar na sala.
-async fn visit(Path(n): Path<String>, State(rooms): State<Rooms>, ws: WebSocketUpgrade) -> Response {
+async fn visit(Path(n): Path<String>, State(rooms): State<Rooms>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    if time_left(&headers).is_zero() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let Ok(open) = SOCKETS.try_acquire() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     ws.max_message_size(1024).read_buffer_size(1024).on_upgrade(move |mut ws| async move {
         let _open = open;

@@ -203,22 +203,28 @@ async fn quem_nao_le_e_desligado_e_os_outros_seguem() {
 #[tokio::test]
 async fn conexao_acaba_no_prazo_do_passe() {
     let addr = start().await;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let pass = |exp: u64| format!("e30.{}.x", B64.encode(json!({"aud": "bingo", "exp": exp}).to_string()));
     let (mut host, _) = open(&addr, ROOM, 1, ROOM).await;
-    for (key, header) in [(2, ("authorization", format!("Bearer {}", pass(now + 3)))), (3, ("cookie", format!("a=b; bingo_guest={}", pass(now + 3))))] {
-        let (_ws, ready) = open_with(&addr, ROOM, key, ROOM, Some(header)).await;
+    for (key, name, start) in [(2, "authorization", "Bearer "), (3, "cookie", "a=b; bingo_guest=")] {
+        let now = clock();
+        let (_ws, ready) = open_with(&addr, ROOM, key, ROOM, Some((name, format!("{start}{}", pass(now + 3))))).await;
         assert_eq!(ready.unwrap()["t"], "ready");
         let id = next(&mut host).await.unwrap()["id"].clone();
         std::mem::forget(_ws);
         // Só ela cai; o anfitrião, sem passe, continua.
         let left = timeout(Duration::from_secs(5), next(&mut host)).await;
         assert_eq!(left.unwrap().unwrap(), json!({"t": "leave", "id": id}));
-        if key == 2 {
-            assert!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() >= now + 2);
-        }
+        assert!(clock() >= now + 2);
     }
-    // Vencido ou sem sentido: não segura a conexão, nem derruba quem vem sem passe.
+    // Vencido: nem entra, pela sala ou pelo número.
+    for path in [format!("room/{ROOM}"), "number/1234".into()] {
+        let mut request = format!("ws://{addr}/{path}").into_client_request().unwrap();
+        request.headers_mut().insert("authorization", format!("Bearer {}", pass(clock() - 1)).parse().unwrap());
+        let refused = connect_async(request).await.unwrap_err().to_string();
+        assert!(refused.contains("401"), "{path}: {refused}");
+    }
+    // Sem sentido: não derruba quem vem sem passe.
     for bad in ["Bearer x", "Bearer a.b.c", "Bearer"] {
         let (_, ready) = open_with(&addr, ROOM, 4, ROOM, Some(("authorization", bad.into()))).await;
         assert_eq!(ready.unwrap()["t"], "ready");
