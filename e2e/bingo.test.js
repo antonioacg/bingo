@@ -125,10 +125,11 @@ test("partida completa só pelo relay, com impressão e conferência", { timeout
   await server.stop();
 });
 
-test("migra para a direta, segue sem orquestrador e volta ao relay", { timeout: 90_000 }, async () => {
+test("migra para a direta, segue sem orquestrador e volta ao relay", { timeout: 120_000 }, async () => {
   const { server, host, bia, tv, all } = await party({ rtc: true });
   const line = (name) => host.locator(".people li").filter({ hasText: name }).locator(".link");
-  await Promise.all(["Bia", "Caio", "TV"].map((n) => line(n).filter({ hasText: /^Direta/ }).waitFor({ timeout: 25_000 })));
+  // Se a primeira tentativa falhar, a segunda começa uns 25 s depois.
+  await Promise.all(["Bia", "Caio", "TV"].map((n) => line(n).filter({ hasText: /^Direta/ }).waitFor({ timeout: 45_000 })));
   await host.screenshot({ path: `${shots}/conexoes.png` });
 
   // Orquestrador desligado: as diretas seguram o jogo.
