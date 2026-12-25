@@ -228,6 +228,8 @@ pub struct Engine {
     /// Visitas pelo número que ainda não confirmaram, com a chave de cada uma.
     visits: BTreeMap<String, [u8; 32]>,
     number: Option<String>,
+    /// Entrada pelo número fechada até esta hora, e quantas vezes já fechou.
+    closed: (u64, u32),
     // Convidado
     cards: Vec<Card>,
     welcomed: bool,
@@ -258,7 +260,7 @@ impl Engine {
             log: Log::default(),
             peers: BTreeMap::new(),
             relay_up: false, relay_heard: now, relay_ping: 0, rtc,
-            out: vec![], host: None, next_ball: 0, visits: BTreeMap::new(), number: None,
+            out: vec![], host: None, next_ball: 0, visits: BTreeMap::new(), number: None, closed: (0, 0),
             cards: vec![], welcomed: false, hello_at: 0, sync_at: 0, sync_turn: 0, claim: None, skip: Skip::default(), skip_at: None,
         }
     }
@@ -694,8 +696,13 @@ impl Engine {
             }
             return;
         }
-        if self.visits.len() >= MAX_MISSES {
-            return self.renumber(&n[..4]);
+        if self.now >= self.closed.0 && self.visits.len() >= MAX_MISSES {
+            // Só trocar o número não basta: quem chuta depressa acerta um deles. A espera dobra a cada vez.
+            self.closed = (self.now + (60_000 << self.closed.1.min(10)), self.closed.1 + 1);
+            self.renumber(&n[..4]);
+        }
+        if self.now < self.closed.0 {
+            return self.out.push(Out::RelaySend { d: json!({"t": "visit", "v": v, "d": "closed"}).to_string() });
         }
         let invite = self.room.fragment();
         if let Some((d, key)) = number::answer(&n, d, &invite, &mut self.rng) {

@@ -543,7 +543,20 @@ fn numero_da_sala_entrega_o_convite_e_resiste_a_palpites() {
     n.run(300);
     let changed = n.view("Bia")["number"].as_str().unwrap().to_string();
     assert_eq!(&changed[..4], "4821");
-    assert_eq!(visit(&mut n, &changed, "y", 51), Some(fragment));
+    // A entrada pelo número fecha por um minuto e, se insistirem, pelo dobro. O QR Code segue valendo.
+    assert_eq!(visit(&mut n, &changed, "y", 51), None);
+    n.guest("Duda", Role::Guest);
+    n.run(61_000);
+    assert!(n.same("Duda"));
+    assert_eq!(visit(&mut n, &changed, "z", 52), Some(fragment.clone()));
+    for i in 0..11 {
+        assert_eq!(visit(&mut n, &wrong, &format!("k{i}"), 60 + i), None);
+    }
+    n.run(61_000);
+    let last = n.view("Bia")["number"].as_str().unwrap().to_string();
+    assert_eq!(visit(&mut n, &last, "a", 53), None);
+    n.run(60_000);
+    assert_eq!(visit(&mut n, &last, "b", 54), Some(fragment));
     for bad in ["", "1234", "123456789", "1234567a"] {
         assert!(bingo_core::number::digits(bad).is_none());
     }

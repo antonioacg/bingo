@@ -31,6 +31,7 @@ function welcome() {
         go.disabled = true;
         const invite = await invitation(location.origin, number.value);
         go.disabled = false;
+        if (invite === "closed") return toast("Muita gente errou o número. Espere um pouco ou use o QR Code.", false);
         if (!invite) return toast("Não achei essa sala. Confira o número na TV.", false);
         memory.set("name", name.value.trim());
         memory.set("enter", true);

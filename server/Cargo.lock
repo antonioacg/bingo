@@ -78,6 +78,8 @@ dependencies = [
  "ed25519-dalek",
  "futures-util",
  "getrandom 0.4.4",
+ "hyper",
+ "hyper-util",
  "serde_json",
  "sha2",
  "tokio",

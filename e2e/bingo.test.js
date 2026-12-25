@@ -207,7 +207,24 @@ test("entrar pelo número da sala e convidar outra pessoa", { timeout: 60_000 },
   await field.fill(number);
   await press(button(duda, "Entrar na sala"));
   await duda.locator(".card").waitFor();
-  assert.deepEqual([...bia.errors, ...tv.errors, ...duda.errors], []);
+
+  // Alguém chuta números: a entrada por ele fecha um pouco, e o link segue valendo.
+  const late = await page("webkit", server.url, { rtc: false });
+  await late.getByLabel("Seu nome").waitFor();
+  await late.evaluate(async (wrong) => {
+    const { invitation } = await import("./engine.js");
+    for (let i = 0; i < 11; i++) await invitation(location.origin, wrong);
+  }, number.slice(0, 8) + ((+number[8] + 1) % 10));
+  await late.getByLabel("Seu nome").fill("Eva");
+  await late.getByLabel("Número da sala").fill(number);
+  await press(button(late, "Entrar na sala"));
+  await late.getByText("Muita gente errou o número").waitFor();
+  await late.goto(link);
+  await late.reload();
+  await late.getByLabel("Seu nome").fill("Eva");
+  await press(button(late, "Entrar na sala"));
+  await late.locator(".card").waitFor();
+  assert.deepEqual([...bia.errors, ...tv.errors, ...duda.errors, ...late.errors], []);
   await server.stop();
 });
 
