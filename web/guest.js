@@ -1,9 +1,9 @@
 // Tela do convidado: abre pelo link do convite, sem instalar nada.
-import { Session, call, invitation, load } from "./engine.js";
+import { Session, call, expiry, here, invitation, load } from "./engine.js";
 import { $, LETTERS, PRIZES, ball, calmly, h, headline, invitePanel, linkText, spoken, stayAwake, toast } from "./ui.js";
 
 const app = $("#app");
-const link = `${location.origin}/${location.hash}`;
+const link = here();
 await load();
 const { room } = call("room", { link });
 addEventListener("hashchange", () => location.reload());
@@ -89,7 +89,8 @@ function draw(v) {
   app.replaceChildren(...[
     h("div.spread", {}, h("h2", {}, headline(game)),
       h("button.plain", { onclick: details }, h(`span.link.${v.host.path}`, {}, v.host.path === "off" ? "Sem conexão" : v.name))),
-    v.host.path === "off" && h("div.alert", { role: "status" }, v.relay
+    v.host.path === "off" && h("div.alert", { role: "status" }, Date.now() > expiry(link)
+      ? "O prazo deste convite acabou. Peça um link novo." : v.relay
       ? "O anfitrião saiu ou bloqueou o celular. O jogo continua quando ele voltar."
       : "Sem internet. Tentando reconectar…"),
     last.length > 0 && h("div.now", {}, ball(game.mode, last[0], `huge${drawn.length > before ? ".fresh" : ""}`),

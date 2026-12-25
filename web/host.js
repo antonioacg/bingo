@@ -1,5 +1,5 @@
 // Tela do anfitrião. Roda dentro do app do iPhone e também em um navegador comum.
-import { Session, load } from "./engine.js";
+import { Session, expiry, load, pass, roomLink } from "./engine.js";
 import { $, LETTERS, PRIZES, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, toast } from "./ui.js";
 import { board } from "./panel.js";
 import { announce, hush, unlock } from "./voice.js";
@@ -21,12 +21,31 @@ const keep = (change) => {
   Object.assign(prefs, change);
   store.set("prefs", JSON.stringify(prefs));
 };
+/** Com passe quem conecta é o app: a página não pode mandar o cabeçalho que a entrada pede. */
+const sockets = new Map();
+let opened = 0;
+function connect(url) {
+  const token = pass(address());
+  if (!native || !token) return new WebSocket(url);
+  const id = ++opened;
+  const ws = { readyState: 0, send: (d) => native("socket_send", { id, d }), close: () => native("socket_close", { id }) };
+  sockets.set(id, ({ d }) => {
+    if (d != null) return (ws.readyState = 1), ws.onmessage?.({ data: d });
+    ws.readyState = 3;
+    sockets.delete(id);
+    ws.onclose?.();
+  });
+  native("socket", { id, url, token });
+  return ws;
+}
 const send = (op, args) => session.input(op, args);
-const invite = () => (prefs.server ? `${prefs.server.replace(/\/+$/, "")}/#${view.fragment}` : null);
+/** O endereço em uso: vencido o passe, volta ao de casa. */
+const address = () => (native && expiry(prefs.server) < Date.now() ? defaults.server : prefs.server);
+const invite = () => (address() ? roomLink(address(), view.fragment) : null);
 
 await load();
 session = new Session({
-  server: prefs.server, key: "room", store,
+  server: address(), key: "room", store, open: connect,
   on: {
     view(v) { view = v; redraw(); toTv(); },
     event(e) { announce(e, e.mode ?? view.game.mode, prefs.voice); },
@@ -37,8 +56,9 @@ session = new Session({
   },
 });
 stayAwake();
+setInterval(() => session.server !== address() && (session.use(address()), draw()), 2000);
 addEventListener("pointerdown", () => prefs.voice !== "off" && !native && unlock(), { once: true });
-window.native = (event) => { if (event.cast) { cast = event.cast; draw(); toTv(true); } };
+window.native = (event) => { sockets.get(event.socket?.id)?.(event.socket); if (event.cast) { cast = event.cast; draw(); toTv(true); } };
 let sent = "";
 function toTv(force) {
   if (!native || cast.state !== "on") return;
@@ -167,7 +187,7 @@ function printing() {
 
 function roomTab() {
   const url = invite();
-  const server = h("input", { type: "url", value: prefs.server ?? "", placeholder: "https://…", autocapitalize: "off", autocorrect: "off" });
+  const server = h("input", { type: "url", value: address() ?? "", placeholder: "https://…", autocapitalize: "off", autocorrect: "off" });
   const per = [1, 2, 3, 4, 6];
   return [
     h("div.spread", {}, h("h1", {}, "Sala"), castButton()),
@@ -181,7 +201,7 @@ function roomTab() {
       h("div.segment", {}, per.map((n) => h("button", { "aria-pressed": String(view.per_player === n), onclick: () => send("cards_per_player", { n }) }, String(n))))),
     voicePicker(),
     native && h("form.stack", {
-      onsubmit(e) { e.preventDefault(); server.blur(); keep({ server: server.value.trim().replace(/\/+$/, "") }); session.use(prefs.server); draw(); },
+      onsubmit(e) { e.preventDefault(); server.blur(); keep({ server: server.value.trim().replace(/\/+$/, "") }); session.use(address()); draw(); },
     }, h("label.field", {}, "Endereço do orquestrador", server), h("button", {}, "Salvar endereço")),
   ];
 }

@@ -14,7 +14,9 @@ use std::cell::RefCell;
 
 /// QR Code como um caminho de SVG, com margem de 4 módulos.
 pub fn qr(text: &str) -> Option<Value> {
-    let q = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).ok()?;
+    // Link comprido, com passe: menos correção de erro para os quadradinhos ficarem maiores na TV.
+    let ecc = if text.len() > 150 { qrcodegen::QrCodeEcc::Low } else { qrcodegen::QrCodeEcc::Medium };
+    let q = qrcodegen::QrCode::encode_text(text, ecc).ok()?;
     let mut path = String::new();
     for y in 0..q.size() {
         for x in 0..q.size() {
