@@ -1,11 +1,10 @@
 // Página da TV, em três usos:
 //   tv.html#sala     em qualquer navegador de TV
-//   tv.html          como Custom Web Receiver do Cast; a sala chega pelo canal do Cast
+//   /tv              no Chromecast, com registro no Google; o iPhone manda cada mudança direto, pela rede da casa
 //   tv.html?image    dentro do app do iPhone, que chama show() e fotografa o painel
 import { Session, here, load } from "./engine.js";
 import { panel } from "./panel.js";
 import { $ } from "./ui.js";
-import { announce } from "./voice.js";
 
 const CHANNEL = "urn:x-cast:app.bingo";
 const SDK = "https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js";
@@ -23,28 +22,13 @@ function show(view, invite) {
 window.show = show;
 show({ game: null });
 
-let session, joined, voice;
-async function enter(message) {
-  voice = message.voice;
-  const { link } = message;
-  if (link === joined) return;
-  joined = link;
-  clearInterval(session?.timer);
-  let mode = "75";
-  session = new Session({
-    server: new URL(link).origin,
-    on: {
-      view: (v) => ((mode = v.game?.mode ?? mode), show(v, link)),
-      event: (e) => announce(e, e.mode ?? mode, voice),
-    },
-  });
+if (location.hash.length > 1) {
+  const link = here();
+  const session = new Session({ server: location.origin, on: { view: (v) => show(v, link) } });
   await session.start({ fn: "join", role: "tv", name: "TV", link });
-}
-
-if (location.hash.length > 1) enter({ link: here(), voice: "off" });
-else if (/CrKey|Web0S.*Cast|AndroidTV/i.test(navigator.userAgent)) {
+} else if (location.search !== "?image") {
   await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: SDK, onload: ok, onerror: no })));
   const context = cast.framework.CastReceiverContext.getInstance();
-  context.addCustomMessageListener(CHANNEL, (e) => enter(e.data));
+  context.addCustomMessageListener(CHANNEL, ({ data }) => show(data.view, data.invite));
   context.start({ disableIdleTimeout: true, customNamespaces: { [CHANNEL]: "JSON" } });
 }

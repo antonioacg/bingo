@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::{Duration, SystemTime}};
 use tokio::{net::TcpListener, sync::{Semaphore, mpsc}, time::timeout};
-use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
+use tower_http::{services::{ServeDir, ServeFile}, set_header::SetResponseHeaderLayer};
 
 const MAX_FRAME: usize = 64 * 1024;
 const MAX_PEERS: usize = 120;
@@ -116,6 +116,8 @@ fn app(web: PathBuf) -> Router {
         .route("/room/{id}", get(room))
         .route("/number/{n}", get(visit))
         .route("/health", get(|| async { "ok" }))
+        .route("/sw.js", get(([(header::CONTENT_TYPE, "text/javascript")], worker(&web))))
+        .route_service("/tv", ServeFile::new(web.join("tv.html")))
         .fallback_service(ServeDir::new(web))
         .layer(set(header::CONTENT_SECURITY_POLICY, csp))
         .layer(set(header::REFERRER_POLICY, "no-referrer"))
@@ -123,6 +125,27 @@ fn app(web: PathBuf) -> Router {
         .layer(set(header::CACHE_CONTROL, "no-cache"))
         .layer(DefaultBodyLimit::max(1024))
         .with_state(Rooms::default())
+}
+
+/// O service worker do anfitrião com a lista do que guardar e uma versão que muda com qualquer arquivo.
+fn worker(web: &std::path::Path) -> String {
+    let (mut files, mut hash) = (vec![], Sha256::new());
+    for dir in ["", "voice/"] {
+        for f in std::fs::read_dir(web.join(dir)).into_iter().flatten().flatten() {
+            let name = format!("{dir}{}", f.file_name().to_string_lossy());
+            if f.path().is_file() && !name.starts_with('.') {
+                files.push(name);
+            }
+        }
+    }
+    files.sort();
+    for f in &files {
+        hash = hash.chain_update(f).chain_update(std::fs::read(web.join(f)).unwrap_or_default());
+    }
+    // Do convidado e da TV, só o que o anfitrião também usa.
+    files.retain(|f| !["index.html", "guest.js", "tv.html", "tv.js", "sw.js"].contains(&f.as_str()));
+    let code = std::fs::read_to_string(web.join("sw.js")).unwrap_or_default();
+    format!("const VERSION = \"{}\";\nconst FILES = {};\n{code}", &B64.encode(hash.finalize())[..16], json!(files))
 }
 
 /// Quanto falta para vencer o passe com que esta conexão entrou, ou muito tempo se não há passe.
