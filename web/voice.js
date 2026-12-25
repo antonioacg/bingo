@@ -1,0 +1,38 @@
+// Anuncia as bolas com os áudios gravados em voice/, em fila.
+// No app quem toca é o iPhone, para a voz sair mesmo com o aparelho no silencioso.
+const app = window.webkit?.messageHandlers?.bingo;
+const player = new Audio();
+let queue = [];
+player.onended = player.onerror = () => {
+  const next = queue.shift();
+  if (next) play(next);
+};
+function play(name) {
+  player.src = `voice/${name}.mp3`;
+  player.play().catch(() => (queue = []));
+}
+export function say(name, now = false) {
+  if (app) return void app.postMessage({ cmd: "say", name, now });
+  if (now) queue = [];
+  if (now || player.paused || player.ended) play(name);
+  else queue.push(name);
+}
+/** Cala na hora. */
+export function hush() {
+  if (app) return void app.postMessage({ cmd: "hush" });
+  queue = [];
+  player.pause();
+}
+/** O navegador só libera o som depois de um toque. */
+export function unlock() {
+  player.src = "voice/silence.mp3";
+  player.play().catch(() => {});
+}
+/** `style`: "letter" (letra B, número 12), "phonetic" (Bravo, número 12) ou "off", quando quem fala é o anfitrião. */
+export function announce(event, mode, style) {
+  if (style === "off") return;
+  if (event.k === "ball") say(`${mode === "75" && style === "phonetic" ? "75f" : mode}-${event.n}`, true);
+  else if (event.k === "new") say("start", true);
+  else if (event.k === "end") say("end");
+  else if (event.k === "check") say(event.check.ok ? `won-${event.check.prize}` : "not-yet", true);
+}

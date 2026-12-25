@@ -1,0 +1,6 @@
+target/
+node_modules/
+.wrangler/
+build/
+web/bingo.wasm
+.DS_Store
