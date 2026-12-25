@@ -8,7 +8,7 @@ const KEY: [u8; 32] = [7; 32];
 
 fn game(mode: Mode, drawn: &[u8]) -> Game {
     let mut s = None;
-    apply(&mut s, &Kind::New { game: 1, mode, prizes: mode.prizes(), auto: false, interval: 5 }).unwrap();
+    apply(&mut s, &Kind::New { game: 1, mode, prizes: mode.prizes(), auto: false, interval: 5, globe: true }).unwrap();
     for n in drawn {
         apply(&mut s, &Kind::Ball { n: *n }).unwrap();
     }
@@ -183,4 +183,18 @@ fn qr_do_link_cabe_com_folga() {
     let link = format!("https://bingo.exemplo.com.br/#{}", Room::new([1; 16], [2; 32]).fragment());
     let qr = bingo_core::qr(&link).unwrap();
     assert!(qr["size"].as_i64().unwrap() <= 53, "{}", qr["size"]);
+}
+
+#[test]
+fn globo_ou_sorteio_do_app_vale_a_partida_inteira() {
+    let new = |globe| Kind::New { game: 1, mode: Mode::B75, prizes: Mode::B75.prizes(), auto: true, interval: 5, globe };
+    let mut s = None;
+    apply(&mut s, &new(true)).unwrap();
+    assert!(!s.as_ref().unwrap().auto);
+    assert!(apply(&mut s, &Kind::Auto { on: true, interval: 5 }).is_err());
+    // Desfazer num sorteio do app daria para repetir até sair o número desejado.
+    apply(&mut s, &new(false)).unwrap();
+    apply(&mut s, &Kind::Ball { n: 10 }).unwrap();
+    assert!(apply(&mut s, &Kind::Undo { n: 10 }).is_err());
+    assert_eq!(s.unwrap().drawn, [10]);
 }

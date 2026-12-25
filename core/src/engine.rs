@@ -97,7 +97,14 @@ pub enum In {
     Wake,
     Rename { name: String },
     // Anfitrião
-    NewGame { mode: Mode, prizes: Option<Vec<Prize>>, auto: bool, interval: u16 },
+    NewGame {
+        mode: Mode,
+        prizes: Option<Vec<Prize>>,
+        auto: bool,
+        interval: u16,
+        #[serde(default)]
+        globe: bool,
+    },
     Draw,
     Mark { n: u8 },
     Undo,
@@ -112,6 +119,8 @@ pub enum In {
     Award { code: Option<String>, grid: Option<Grid>, name: String },
     CardsPerPlayer { n: usize },
     Print { mode: Mode, count: usize },
+    /// O anfitrião também joga, com este nome; sem nome, deixa de jogar.
+    Play { name: Option<String> },
     // Convidado
     Claim { code: String },
     Swap,
@@ -438,7 +447,7 @@ impl Engine {
                 (self.welcomed, self.hello_at) = (false, 0);
                 self.changed();
             }
-            In::Claim { code } => {
+            In::Claim { code } if self.host.is_none() => {
                 let game = self.log.state.as_ref().map_or(0, |g| g.id);
                 self.claim = Some(Pending { id: self.now, code, game, retry_at: 0 });
                 self.tick();
@@ -480,14 +489,14 @@ impl Engine {
 
     fn command(&mut self, input: In) {
         match input {
-            In::NewGame { mode, prizes, auto, interval } => {
+            In::NewGame { mode, prizes, auto, interval, globe } => {
                 let host = self.host.as_mut().unwrap();
                 let game = host.next_game;
                 host.next_game += 1;
                 let prizes = prizes.filter(|p| !p.is_empty()).unwrap_or(mode.prizes());
                 let changed_mode = self.log.state.as_ref().is_some_and(|g| g.mode != mode);
                 let interval = interval.clamp(3, 60);
-                if self.emit(Kind::New { game, mode, prizes, auto, interval }) {
+                if self.emit(Kind::New { game, mode, prizes, auto, interval, globe }) {
                     self.next_ball = self.now + self.interval();
                     // As cartelas valem para os dois modos pelo número de série; ao trocar, reenvia.
                     if changed_mode || game == 1 {
@@ -496,7 +505,7 @@ impl Engine {
                 }
             }
             In::Draw => self.draw(),
-            In::Mark { n } => {
+            In::Mark { n } if self.log.state.as_ref().is_some_and(|g| g.globe) => {
                 self.emit(Kind::Ball { n });
             }
             In::Undo => {
@@ -541,12 +550,50 @@ impl Engine {
                 let cards = self.serials(count.clamp(1, 200)).into_iter().map(|s| cards::card(&key, mode, s)).collect();
                 self.out.extend([Out::Print { cards }, Out::Save]);
             }
+            // O anfitrião joga com as regras de todos: as cartelas dele são de um jogador como os outros.
+            In::Play { name: Some(name) } => {
+                let id = self.id.clone();
+                let new = Player { name: String::new(), serials: vec![], skip: Skip::default() };
+                self.host.as_mut().unwrap().players.entry(id.clone()).or_insert(new).name = clean(&name);
+                self.deal(&id);
+                self.changed();
+            }
+            In::Play { name: None } if !self.playing() => {
+                self.host.as_mut().unwrap().players.remove(&self.id);
+                self.changed();
+            }
+            In::Swap => self.swap(&self.id.clone()),
+            In::SitOut { on } => {
+                let game = if on { self.round() } else { 0 };
+                if let Some(p) = self.host.as_mut().unwrap().players.get_mut(&self.id) {
+                    p.skip.game = game;
+                    self.changed();
+                }
+            }
+            In::Claim { code } => {
+                let game = self.log.state.as_ref().map_or(0, |g| g.id);
+                let (ok, text) = self.claimed(&self.id.clone(), game, &code);
+                self.notice(&text, ok);
+            }
             _ => {}
         }
     }
 
+    /// Já saiu bola: ninguém troca de cartela.
+    fn playing(&self) -> bool {
+        self.log.state.as_ref().is_some_and(|g| !g.over && !g.drawn.is_empty())
+    }
+
+    fn swap(&mut self, id: &str) {
+        if !self.playing() && let Some(p) = self.host.as_mut().unwrap().players.get_mut(id) {
+            p.serials.clear();
+            self.deal(id);
+            self.changed();
+        }
+    }
+
     fn draw(&mut self) {
-        let Some(g) = &self.log.state else { return };
+        let Some(g) = self.log.state.as_ref().filter(|g| !g.globe) else { return };
         let left: Vec<u8> = (1..=g.mode.balls()).filter(|n| !g.drawn.contains(n)).collect();
         if left.is_empty() {
             return self.notice("Todas as bolas já saíram", false);
@@ -887,14 +934,7 @@ impl Engine {
                 }
                 self.changed();
             }
-            Msg::Swap if self.host.is_some() => {
-                let playing = self.log.state.as_ref().is_some_and(|g| !g.over && !g.drawn.is_empty());
-                if !playing && let Some(p) = self.host.as_mut().unwrap().players.get_mut(&from) {
-                    p.serials.clear();
-                    self.deal(&from);
-                    self.changed();
-                }
-            }
+            Msg::Swap if self.host.is_some() => self.swap(&from),
             Msg::Skip { skip } if self.host.is_some() => {
                 if let Some(p) = self.host.as_mut().unwrap().players.get_mut(&from) {
                     if skip.id > p.skip.id {
@@ -1059,7 +1099,7 @@ impl Engine {
             "seq": self.log.seq, "game": self.log.state, "number": self.number, "fragment": self.room.fragment(),
         });
         if let Some(h) = &self.host {
-            let mut people: Vec<Value> = h.players.iter().map(|(id, p)| {
+            let mut people: Vec<Value> = h.players.iter().filter(|(id, _)| **id != self.id).map(|(id, p)| {
                 json!({"id": id, "name": p.name, "role": "guest", "cards": p.serials.len(), "out": p.skip.game == self.round(), "link": link(id)})
             }).collect();
             people.extend(self.peers.iter().filter(|(_, p)| p.role == Some(Role::Tv)).map(|(id, _)| {
@@ -1067,6 +1107,11 @@ impl Engine {
             }));
             v["people"] = people.into();
             v["per_player"] = h.per_player.into();
+            if let Some(p) = h.players.get(&self.id) {
+                let mode = self.log.state.as_ref().map_or(Mode::B75, |g| g.mode);
+                let cards: Vec<Card> = p.serials.iter().map(|s| cards::card(&self.key(), mode, *s)).collect();
+                v["me"] = json!({"name": p.name, "cards": cards, "out": p.skip.game == self.round()});
+            }
         } else {
             v["cards"] = json!(self.cards);
             v["welcomed"] = self.welcomed.into();

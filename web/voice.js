@@ -28,10 +28,11 @@ export function unlock() {
   player.src = "voice/silence.mp3";
   player.play().catch(() => {});
 }
-/** `style`: "letter" (letra B, número 12), "phonetic" (Bravo, número 12) ou "off", quando quem fala é o anfitrião. */
+/** Os jeitos de dizer a letra, com o começo do nome dos áudios. Em `off` quem fala é o anfitrião. */
+export const STYLES = { letter: "75", phonetic: "75f", brazilian: "75b" };
 export function announce(event, mode, style) {
   if (style === "off") return;
-  if (event.k === "ball") say(`${mode === "75" && style === "phonetic" ? "75f" : mode}-${event.n}`, true);
+  if (event.k === "ball") say(`${mode === "75" ? STYLES[style] : mode}-${event.n}`, true);
   else if (event.k === "new") say("start", true);
   else if (event.k === "end") say("end");
   else if (event.k === "check") say(event.check.ok ? `won-${event.check.prize}` : "not-yet", true);

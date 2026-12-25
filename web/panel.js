@@ -1,6 +1,6 @@
 // O painel da TV. Serve à página do receiver e à imagem que o iPhone gera.
 import { pass } from "./engine.js";
-import { LETTERS, ball, colorOf, h, headline, qr, spaced } from "./ui.js";
+import { LETTERS, ball, colorOf, h, headline, qr, spaced, tally } from "./ui.js";
 
 export function board(game, make = (n, on) => h(`i${on ? ".on" : ""}`, {}, String(n))) {
   const drawn = new Set(game.drawn);
@@ -36,7 +36,7 @@ export function panel(view, invite) {
     h("div.spot", {}, last.length ? ball(game.mode, last[0], "huge") : null),
     board(game),
     h("div.last", {}, last.slice(1, 6).map((n) => ball(game.mode, n))),
-    h("div.side", {}, h("span", {}, `${game.drawn.length} de ${game.mode} bolas`),
+    h("div.side", {}, h("span", {}, tally(game)),
       h("span", {}, number ? `Sala ${spaced(number)}` : people ? `${people} na sala` : ""),
       h("span", {}, game.auto && !game.paused ? `Uma bola a cada ${game.interval} s` : "")),
     // Quem chega no meio também entra.

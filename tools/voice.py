@@ -11,8 +11,9 @@ import numpy as np
 from piper_tts import PiperVoice, SynthesisConfig
 
 DIGITS = "zero um dois três quatro cinco seis sete oito nove".split()
-LETTERS = ["Bê", "Í", "Ene", "Gê", "Ó"]
+LETTERS = ["Bê", "I", "Ene", "Gê", "Ó"]  # "Í" sairia "i agudo"
 PHONETIC = ["Bravo", "Índia", "Novêmber", "Golfe", "Óscar"]
+BRAZILIAN = ["bola", "igreja", "navio", "gato", "ovo"]
 VOICE = os.environ.get("VOICE", "cadu")
 out = Path(os.environ.get("OUT", Path(__file__).parent.parent / "web/voice"))
 
@@ -23,6 +24,7 @@ def digits(n):
 
 texts = {f"75-{n}": f"Letra {LETTERS[(n - 1) // 15]}, número {n}.{digits(n)}" for n in range(1, 76)}
 texts |= {f"75f-{n}": f"{PHONETIC[(n - 1) // 15]}, número {n}.{digits(n)}" for n in range(1, 76)}
+texts |= {f"75b-{n}": f"{LETTERS[(n - 1) // 15]} de {BRAZILIAN[(n - 1) // 15]}, número {n}.{digits(n)}" for n in range(1, 76)}
 texts |= {f"90-{n}": f"Número {n}.{digits(n)}" for n in range(1, 91)}
 texts |= {
     "start": "Vai começar o bingo! Boa sorte!",
