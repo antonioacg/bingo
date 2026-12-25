@@ -1,0 +1,46 @@
+# Testa sempre; na main, publica imagem e chart com a mesma versão, 0.1.<rodada>.
+name: publish
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+concurrency: {group: publish-${{ github.ref }}}
+env:
+  VERSION: 0.1.${{ github.run_number }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          rustup target add wasm32-unknown-unknown
+          sudo apt-get update -q && sudo apt-get install -qy zsh ripgrep
+          cd e2e && npm ci && PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install --with-deps chromium webkit
+      - run: ./build.sh test
+      - run: helm lint chart
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: {contents: read, packages: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}"}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ env.VERSION }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Só depois da imagem, para o chart nunca apontar para uma que não existe.
+      - run: |
+          helm package chart --version $VERSION --app-version $VERSION
+          echo "${{ github.token }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
+          helm push bingo-$VERSION.tgz oci://ghcr.io/${{ github.repository_owner }}/charts

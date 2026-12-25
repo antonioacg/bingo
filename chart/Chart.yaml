@@ -1,0 +1,8 @@
+apiVersion: v2
+name: bingo
+description: Orquestrador do Bingo (salas, relay cifrado e páginas dos convidados)
+type: application
+# A publicação troca as duas pela versão da rodada; a imagem usa a mesma.
+version: 0.0.0
+appVersion: "0.0.0"
+sources: [https://github.com/antonioacg/bingo]

@@ -1,0 +1,6 @@
+*
+!core/Cargo.*
+!core/src
+!server/Cargo.*
+!server/src
+!web

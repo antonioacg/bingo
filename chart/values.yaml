@@ -1,0 +1,17 @@
+image:
+  repository: ghcr.io/antonioacg/bingo
+  # Vazio usa a versão do chart.
+  tag: ""
+
+service:
+  port: 80
+
+# Gateway API. Use HTTPS: sem ele o navegador do convidado não mantém a tela acesa.
+route:
+  enabled: false
+  hostnames: []
+  parentRefs: []
+
+resources:
+  requests: {cpu: 10m, memory: 16Mi}
+  limits: {memory: 64Mi}
