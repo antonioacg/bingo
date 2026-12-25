@@ -312,3 +312,31 @@ test("doze pessoas digitam o número ao mesmo tempo e todas entram", { timeout: 
   assert.equal((await host.locator(".number").textContent()).trim(), number);
   await server.stop();
 });
+
+test("um convidado fica de fora de uma partida e volta na seguinte", { timeout: 60_000 }, async () => {
+  const { server, host, bia, all } = await party({ rtc: false });
+  const line = host.locator(".people li").filter({ hasText: "Bia" });
+  await press(button(bia, "Pular a próxima partida"));
+  await line.filter({ hasText: "de fora" }).waitFor();
+  await press(button(host, "Jogo"));
+  await press(button(host, "Começar"));
+  await bia.getByText("Você está de fora desta partida").waitFor();
+  assert.equal(await bia.locator(".card").count(), 0);
+  await bia.screenshot({ path: `${shots}/de-fora.png` });
+  // Volta antes, se quiser, e sai de novo no meio.
+  await press(button(bia, "Voltar a jogar"));
+  await bia.locator(".card").waitFor();
+  await press(button(host, "Sortear bola"));
+  await bia.getByText("1 de 75 bolas").waitFor();
+  await press(button(bia, "Ficar de fora desta partida"));
+  await bia.locator(".card").waitFor({ state: "detached" });
+  await press(button(host, "Encerrar partida"));
+  await press(button(host, "Encerrar"));
+  await press(button(host, "Começar"));
+  await bia.locator(".card").waitFor();
+  await press(button(host, "Sala"));
+  await line.waitFor();
+  assert.equal(await line.filter({ hasText: "de fora" }).count(), 0);
+  assert.deepEqual(all.flatMap((p) => p.errors), []);
+  await server.stop();
+});

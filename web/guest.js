@@ -83,6 +83,7 @@ function draw(v) {
   const drawn = game?.drawn ?? [];
   const last = drawn.slice(-6).reverse();
   const started = game && !game.over && drawn.length > 0;
+  const live = game && !game.over && game.prizes.some((p) => !p.winners.length);
   const focus = document.activeElement?.dataset?.key;
   app.replaceChildren(...[
     h("div.spread", {}, h("h2", {}, headline(game)),
@@ -92,12 +93,15 @@ function draw(v) {
       : "Sem internet. Tentando reconectar…"),
     last.length > 0 && h("div.now", {}, ball(game.mode, last[0], `huge${drawn.length > before ? ".fresh" : ""}`),
       h("div.stack", {}, h("div.last", {}, last.slice(1, 5).map((n) => ball(game.mode, n))), h("p", {}, `${drawn.length} de ${game.mode} bolas`))),
-    ...v.cards.map((c) => card(c, game, new Set(drawn))),
-    v.cards.length === 0 && h("p", {}, "Esperando o anfitrião mandar sua cartela."),
+    v.out && h("div.alert", { role: "status" }, live ? "Você está de fora desta partida. Na próxima você volta automaticamente." : "Você vai pular a próxima partida. Na seguinte você volta automaticamente."),
+    v.out && h("button.go", { onclick: () => session.input("sit_out", { on: false }) }, "Voltar a jogar"),
+    ...(v.out ? [] : v.cards).map((c) => card(c, game, new Set(drawn))),
+    v.cards.length === 0 && !v.out && h("p", {}, "Esperando o anfitrião mandar sua cartela."),
     h("div.row", {},
-      h("label.check", {}, h("input", { type: "checkbox", checked: auto, onchange: (e) => { memory.set("auto", (auto = e.target.checked)); session.view(); } }), "Marcar sozinho"),
+      !v.out && h("label.check", {}, h("input", { type: "checkbox", checked: auto, onchange: (e) => { memory.set("auto", (auto = e.target.checked)); session.view(); } }), "Marcar sozinho"),
       h("button", { onclick: () => popup(() => [h("h2", {}, "Convidar alguém"), invitePanel(link, view.number)]) }, "Convidar"),
-      !started && v.cards.length > 0 && h("button", { onclick: () => session.input("swap") }, "Trocar cartela")),
+      !started && !v.out && v.cards.length > 0 && h("button", { onclick: () => session.input("swap") }, "Trocar cartela"),
+      !v.out && v.cards.length > 0 && h("button", { onclick: () => session.input("sit_out", { on: true }) }, live ? "Ficar de fora desta partida" : "Pular a próxima partida")),
   ].filter(Boolean));
   if (focus) $(`[data-key="${focus}"]`)?.focus();
 }

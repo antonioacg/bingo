@@ -54,9 +54,18 @@ enum Msg {
     Claim { id: u64, game: u32, code: String },
     ClaimReply { id: u64, ok: bool, text: String },
     Swap,
+    /// Partida de que o convidado fica de fora. O anfitrião devolve o que anotou.
+    Skip { skip: Skip },
     /// Número da sala, para qualquer participante poder convidar.
     Number { number: String },
     Signal { sess: u64, data: Value },
+}
+
+/// `game` 0 é jogar todas. A escolha de `id` maior vale, mesmo que chegue fora de ordem.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+struct Skip {
+    id: u64,
+    game: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -106,6 +115,8 @@ pub enum In {
     // Convidado
     Claim { code: String },
     Swap,
+    /// Fica de fora da partida atual ou, entre partidas, da próxima. Depois volta sozinho.
+    SitOut { on: bool },
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -158,6 +169,8 @@ struct Peer {
 struct Player {
     name: String,
     serials: Vec<u32>,
+    #[serde(default)]
+    skip: Skip,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -181,6 +194,8 @@ struct Saved {
     counter: u64,
     log: Log,
     cards: Vec<Card>,
+    #[serde(default)]
+    skip: Skip,
     host: Option<HostState>,
 }
 
@@ -220,6 +235,9 @@ pub struct Engine {
     sync_at: u64,
     sync_turn: usize,
     claim: Option<Pending>,
+    skip: Skip,
+    /// Quando repetir o aviso de ficar de fora; `None` se o anfitrião já confirmou.
+    skip_at: Option<u64>,
 }
 
 fn clean(name: &str) -> String {
@@ -241,7 +259,7 @@ impl Engine {
             peers: BTreeMap::new(),
             relay_up: false, relay_heard: now, relay_ping: 0, rtc,
             out: vec![], host: None, next_ball: 0, visits: BTreeMap::new(), number: None,
-            cards: vec![], welcomed: false, hello_at: 0, sync_at: 0, sync_turn: 0, claim: None,
+            cards: vec![], welcomed: false, hello_at: 0, sync_at: 0, sync_turn: 0, claim: None, skip: Skip::default(), skip_at: None,
         }
     }
 
@@ -279,6 +297,7 @@ impl Engine {
         e.counter = e.counter.max(s.counter + 1_000);
         e.log = s.log;
         e.cards = s.cards;
+        (e.skip, e.skip_at) = (s.skip, (s.skip.id != 0).then_some(0));
         e.host = s.host;
         // Volta pausada: o anfitrião decide quando continuar.
         if let Some(g) = &e.log.state && e.role == Role::Host && g.auto && !g.paused && !g.over {
@@ -290,7 +309,7 @@ impl Engine {
     pub fn save(&self) -> String {
         serde_json::to_string(&Saved {
             sk: b64(&self.sk.to_bytes()), role: self.role, name: self.name.clone(), room: self.room.fragment(),
-            counter: self.counter, log: self.log.clone(), cards: self.cards.clone(), host: self.host.clone(),
+            counter: self.counter, log: self.log.clone(), cards: self.cards.clone(), skip: self.skip, host: self.host.clone(),
         }).unwrap()
     }
 
@@ -426,6 +445,12 @@ impl Engine {
                 let host = self.host_id.clone();
                 self.send(&host, Msg::Swap);
             }
+            In::SitOut { on } if self.role == Role::Guest => {
+                self.skip = Skip { id: self.now.max(self.skip.id + 1), game: if on { self.round() } else { 0 } };
+                self.skip_at = Some(0);
+                self.out.extend([Out::Save, Out::View]);
+                self.tick();
+            }
             other => {
                 if self.host.is_some() {
                     self.command(other);
@@ -433,6 +458,14 @@ impl Engine {
             }
         }
         std::mem::take(&mut self.out)
+    }
+
+    /// Partida em andamento ou, se não há, a próxima.
+    fn round(&self) -> u32 {
+        self.log.state.as_ref().map_or(1, |g| {
+            let done = g.over || g.prizes.iter().all(|p| !p.winners.is_empty());
+            g.id + done as u32
+        })
     }
 
     fn interval(&self) -> u64 {
@@ -839,7 +872,7 @@ impl Engine {
                         return;
                     }
                     let name = clean(&name);
-                    host.players.entry(from.clone()).or_insert(Player { name: String::new(), serials: vec![] }).name = name;
+                    host.players.entry(from.clone()).or_insert(Player { name: String::new(), serials: vec![], skip: Skip::default() }).name = name;
                     self.deal(&from);
                 }
                 if let Some(n) = self.number.clone() {
@@ -855,6 +888,17 @@ impl Engine {
                     self.changed();
                 }
             }
+            Msg::Skip { skip } if self.host.is_some() => {
+                if let Some(p) = self.host.as_mut().unwrap().players.get_mut(&from) {
+                    if skip.id > p.skip.id {
+                        p.skip = skip;
+                    }
+                    let skip = p.skip;
+                    self.send(&from, Msg::Skip { skip });
+                    self.changed();
+                }
+            }
+            Msg::Skip { skip } if from_host && skip == self.skip => self.skip_at = None,
             Msg::Claim { id, game, code } if self.host.is_some() => {
                 let known = self.peers[&from].claim.clone().filter(|c| c.0 == id);
                 let (ok, text) = known.map(|c| (c.1, c.2)).unwrap_or_else(|| self.claimed(&from, game, &code));
@@ -873,6 +917,9 @@ impl Engine {
         }
         let key = self.key();
         let Some(p) = self.host.as_ref().unwrap().players.get(from).cloned() else { return (false, "Entre na sala primeiro".into()) };
+        if p.skip.game == g.id {
+            return (false, "Você está de fora desta partida".into());
+        }
         let Some(card) = p.serials.iter().map(|s| cards::card(&key, g.mode, *s)).find(|c| c.code == code) else {
             return (false, "Essa cartela não é sua".into());
         };
@@ -968,6 +1015,10 @@ impl Engine {
             if self.relay_up && behind {
                 self.sync();
             }
+            if self.skip_at.is_some_and(|at| now >= at) {
+                self.skip_at = Some(now + RETRY);
+                self.send(&host, Msg::Skip { skip: self.skip });
+            }
             if let Some(c) = &mut self.claim && now >= c.retry_at {
                 c.retry_at = now + RETRY;
                 let msg = Msg::Claim { id: c.id, game: c.game, code: c.code.clone() };
@@ -1002,7 +1053,7 @@ impl Engine {
         });
         if let Some(h) = &self.host {
             let mut people: Vec<Value> = h.players.iter().map(|(id, p)| {
-                json!({"id": id, "name": p.name, "role": "guest", "cards": p.serials.len(), "link": link(id)})
+                json!({"id": id, "name": p.name, "role": "guest", "cards": p.serials.len(), "out": p.skip.game == self.round(), "link": link(id)})
             }).collect();
             people.extend(self.peers.iter().filter(|(_, p)| p.role == Some(Role::Tv)).map(|(id, _)| {
                 json!({"id": id, "name": "TV", "role": "tv", "link": link(id)})
@@ -1013,6 +1064,7 @@ impl Engine {
             v["cards"] = json!(self.cards);
             v["welcomed"] = self.welcomed.into();
             v["host"] = link(&self.host_id);
+            v["out"] = (self.skip.game == self.round()).into();
             v["claiming"] = self.claim.is_some().into();
         }
         v
