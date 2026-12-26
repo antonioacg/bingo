@@ -135,7 +135,14 @@ test("migra para a direta, segue sem orquestrador e volta ao relay", { timeout: 
   const { server, host, bia, tv, all } = await party({ rtc: true });
   const line = (name) => host.locator(".people li").filter({ hasText: name }).locator(".link");
   // Se a primeira tentativa falhar, a segunda começa uns 25 s depois.
-  await Promise.all(["Bia", "Caio", "TV"].map((n) => line(n).filter({ hasText: /^Direta/ }).waitFor({ timeout: 45_000 })));
+  await Promise.all(["Bia", "Caio", "TV"].map((n) => line(n).filter({ hasText: /^Direta/ }).waitFor({ timeout: 45_000 }))).catch(async (e) => {
+    // Falha às vezes no WebKit do Linux, sem causa conhecida: conta o que cada lado tentou.
+    for (const [name, p] of [["host", host], ["bia", bia]]) console.error(name, await p.evaluate(async () => JSON.stringify(await Promise.all(window.pcs.map(async (pc) => ({
+      state: [pc.connectionState, pc.iceConnectionState, pc.iceGatheringState, pc.signalingState],
+      ice: [...(await pc.getStats()).values()].filter((s) => /candidate/.test(s.type)).map((s) => [s.type, s.candidateType ?? s.state, s.protocol]),
+    }))))));
+    throw e;
+  });
   await host.screenshot({ path: `${shots}/conexoes.png` });
 
   // Orquestrador desligado: as diretas seguram o jogo.
@@ -792,5 +799,40 @@ test("escanear o QR Code da TV entra na sala, também com passe", { timeout: 60_
   assert.deepEqual([host, bia, caio, davi, eva].flatMap((p) => p.errors), []);
   await Promise.all([bia.context().browser().close(), caio.context().browser().close()]);
   rmSync(dir, { recursive: true });
+  await server.stop();
+});
+
+test("as configurações mudam entre as partidas e até sair a primeira bola", { timeout: 60_000 }, async () => {
+  const { server, host, bia, caio, all } = await party({ rtc: false });
+  await press(button(host, "Jogo"));
+  await press(button(host, "Começar"));
+  await Promise.all([bia, caio].map((p) => p.getByText("Valendo: Linha").waitFor()));
+  const card = await column(bia, 0);
+  // Já começou, mas sem bola: vale só a cartela cheia, com as mesmas cartelas e sem novo anúncio.
+  await press(host.getByLabel("Linha, coluna ou diagonal"));
+  await Promise.all([bia, caio].map((p) => p.getByText("Valendo: Cartela cheia").waitFor()));
+  assert.equal(await host.getByLabel("Cartela cheia").isDisabled(), true);
+  assert.deepEqual(await column(bia, 0), card);
+  await host.screenshot({ path: `${shots}/ate-a-primeira-bola.png`, fullPage: true });
+  await press(host.getByLabel("Linha, coluna ou diagonal"));
+  await press(host.getByLabel("Cartela cheia"));
+  await press(button(host, "Globo de verdade"));
+  await bia.getByText("Valendo: Linha").waitFor();
+  assert.deepEqual((await host.evaluate(() => window.played)).filter((n) => n.startsWith("start")), ["start.mp3"]);
+  // Saiu bola: as configurações somem.
+  for (const n of card) await mark(host, n);
+  assert.equal(await host.getByText("Prêmios", { exact: true }).count(), 0);
+  // Saiu o último prêmio: o botão principal leva à próxima, onde tudo pode mudar de novo.
+  await press(bia.getByLabel("Marcar sozinho"));
+  await press(button(bia, "Bingo!"));
+  await host.getByText("Linha: Bia!").waitFor();
+  await press(button(host, "Próxima partida"));
+  await host.getByText("Fim da partida").waitFor();
+  await press(button(host, "90 bolas"));
+  await press(button(host, "Começar"));
+  await bia.locator(".card.m90").waitFor();
+  await press(button(host, "75 bolas"));
+  await bia.locator(".card.m75").waitFor();
+  assert.deepEqual(all.flatMap((p) => p.errors), []);
   await server.stop();
 });

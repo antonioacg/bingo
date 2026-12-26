@@ -490,17 +490,23 @@ impl Engine {
     fn command(&mut self, input: In) {
         match input {
             In::NewGame { mode, prizes, auto, interval, globe } => {
+                // Até sair a primeira bola, mudar as configurações refaz a mesma partida: quem pediu para
+                // ficar de fora dela continua fora, e um sorteio automático pausado segue pausado.
+                let open = self.log.state.as_ref().filter(|g| !g.over && g.drawn.is_empty()).map(|g| (g.id, g.paused));
                 let host = self.host.as_mut().unwrap();
-                let game = host.next_game;
-                host.next_game += 1;
+                let game = open.map_or(host.next_game, |o| o.0);
+                host.next_game = host.next_game.max(game + 1);
                 let prizes = prizes.filter(|p| !p.is_empty()).unwrap_or(mode.prizes());
                 let changed_mode = self.log.state.as_ref().is_some_and(|g| g.mode != mode);
                 let interval = interval.clamp(3, 60);
                 if self.emit(Kind::New { game, mode, prizes, auto, interval, globe }) {
                     self.next_ball = self.now + self.interval();
                     // As cartelas valem para os dois modos pelo número de série; ao trocar, reenvia.
-                    if changed_mode || game == 1 {
+                    if changed_mode || game == 1 && open.is_none() {
                         self.deal_all();
+                    }
+                    if auto && !globe && open.is_some_and(|o| o.1) {
+                        self.emit(Kind::Pause { on: true });
                     }
                 }
             }
