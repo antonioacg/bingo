@@ -18,6 +18,9 @@ export function h(spec, props = {}, ...kids) {
   return el;
 }
 
+/** O caminho de volta, sempre no alto à esquerda. */
+export const back = (onclick) => h("button.plain.back", { onclick, "aria-label": "Voltar ao início" }, "‹ Início");
+
 export const LETTERS = "BINGO";
 export const columnOf = (mode, n) => (mode === "75" ? Math.floor((n - 1) / 15) : Math.min(Math.floor(n / 10), 8));
 export const colorOf = (mode, n) => `c${mode === "75" ? columnOf(mode, n) : Math.floor((n - 1) / 18)}`;

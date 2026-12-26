@@ -406,6 +406,7 @@ async function app(p, server) {
   await p.context().exposeFunction("device", ({ cmd, ...a }) => {
     if (cmd === "server") return server;
     if (cmd === "cast") p.askedTv = true;
+    if (cmd === "scan") return p.qr ?? null;
     if (cmd === "load") return kept[a.key] ?? null;
     if (cmd === "save") kept[a.key] = a.value;
     if (cmd === "socket_send") open.get(a.id)?.send(a.d);
@@ -661,18 +662,23 @@ test("no app, quem só quer jogar entra pelo número, sai e volta à mesma carte
   await app(bia, server.url);
   await bia.goto(inside.url);
   assert.equal(await bia.locator(".install").count(), 0);
+  // O leitor do iPhone devolve o texto; só vale o convite de uma sala deste endereço.
+  await press(button(bia, "Escanear o QR Code"));
+  bia.qr = "https://exemplo.com/";
+  await press(button(bia, "Escanear o QR Code"));
+  await bia.getByText("não é de uma sala do Bingo").waitFor();
   await bia.getByLabel("Seu nome").fill("Bia");
   await bia.getByLabel("Número da sala").fill(number);
   await press(button(bia, "Entrar na sala"));
   await bia.locator(".card").waitFor();
   const card = await column(bia, 0);
-  await press(button(bia, "Sair da sala"));
+  await press(button(bia, "Voltar ao início"));
   await press(button(bia, "Sair"));
   await press(button(bia, "Voltar à última sala"));
   await bia.locator(".card").waitFor();
   assert.deepEqual(await column(bia, 0), card);
   // Comandar pelo app parte da mesma página, e sair no meio do jogo avisa.
-  await press(button(bia, "Sair da sala"));
+  await press(button(bia, "Voltar ao início"));
   await press(button(bia, "Sair"));
   await press(bia.getByRole("link", { name: "Abrir minha sala" }));
   await press(button(bia, "Começar"));
@@ -724,5 +730,67 @@ test("o aviso para instalar aparece só no navegador e respeita o agora não", {
   await android.locator(aviso).waitFor({ state: "detached" });
   assert.equal(await android.evaluate(() => window.asked), true);
   assert.deepEqual([safari, inside, installed, android].flatMap((p) => p.errors), []);
+  await server.stop();
+});
+
+/** Um vídeo de câmera que mostra este QR Code, para o Chromium. */
+async function filmed(p, text, file) {
+  const [w, t] = [640, 480];
+  const gray = await p.evaluate(async ([text, w, t]) => {
+    const { call } = await import("./engine.js");
+    const { size, path } = call("qr", { text }), pen = new OffscreenCanvas(w, t).getContext("2d");
+    pen.fillStyle = "#445"; pen.fillRect(0, 0, w, t);
+    // Torto e fora do centro, como na mão.
+    pen.translate(w / 2 + 15, t / 2 - 10); pen.rotate(0.15); pen.scale(330 / size, 330 / size); pen.translate(-size / 2, -size / 2);
+    pen.fillStyle = "#eee"; pen.fillRect(0, 0, size, size);
+    pen.fillStyle = "#111"; pen.fill(new Path2D(path));
+    return Array.from(pen.getImageData(0, 0, w, t).data.filter((_, i) => i % 4 === 0));
+  }, [text, w, t]);
+  const frame = Buffer.concat([Buffer.from("FRAME\n"), Buffer.from(gray), Buffer.alloc((w * t) / 2, 128)]);
+  writeFileSync(file, Buffer.concat([Buffer.from(`YUV4MPEG2 W${w} H${t} F10:1 Ip A1:1 C420jpeg\n`), frame, frame]));
+}
+
+test("escanear o QR Code da TV entra na sala, também com passe", { timeout: 60_000 }, async () => {
+  const server = await serve(), dir = mkdtempSync(`${tmpdir()}/bingo-`), door = await gate(server.port);
+  const host = await page("chromium", `${server.url}/host.html`, { rtc: false });
+  await press(button(host, "Sala"));
+  await host.getByText("Ligado", { exact: true }).waitFor();
+  const room = await host.evaluate(async () => (await import("./engine.js")).call("view").fragment);
+  const film = async (name, text) => {
+    await filmed(host, text, `${dir}/${name}.y4m`);
+    const b = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-video-capture=${dir}/${name}.y4m`] });
+    const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    p.setDefaultTimeout(15_000);
+    p.errors = [];
+    p.on("pageerror", (e) => p.errors.push(String(e)));
+    return p;
+  };
+  const [bia, caio] = await Promise.all([film("casa", `${server.url}/#${room}`), film("outro", "https://exemplo.com/")]);
+  await bia.goto(server.url);
+  await press(button(bia, "Escanear o QR Code"));
+  await bia.getByLabel("Seu nome").and(bia.locator(":focus")).fill("Bia");
+  await press(button(bia, "Entrar na sala"));
+  await bia.locator(".card").waitFor();
+  // Um código qualquer não leva a lugar nenhum, e a câmera desliga.
+  await caio.goto(server.url);
+  await press(button(caio, "Escanear o QR Code"));
+  await caio.getByText("não é de uma sala do Bingo").waitFor();
+  assert.equal(await caio.locator("dialog").count(), 0);
+  assert.equal(caio.url(), `${server.url}/`);
+  // Sem licença para a câmera, resta o número.
+  const davi = await page("chromium", server.url);
+  await press(button(davi, "Escanear o QR Code"));
+  await davi.getByText("Sem acesso à câmera").waitFor();
+  // No app, o convite com passe entra pela conexão do próprio app.
+  const eva = await page("webkit", "about:blank", { rtc: false });
+  await app(eva, door);
+  eva.qr = `${door}/enter#${room}?t=${ticket(40)}`;
+  await eva.goto(server.url);
+  await eva.getByLabel("Seu nome").fill("Eva");
+  await press(button(eva, "Escanear o QR Code"));
+  await eva.locator(".card").waitFor();
+  assert.deepEqual([host, bia, caio, davi, eva].flatMap((p) => p.errors), []);
+  await Promise.all([bia.context().browser().close(), caio.context().browser().close()]);
+  rmSync(dir, { recursive: true });
   await server.stop();
 });

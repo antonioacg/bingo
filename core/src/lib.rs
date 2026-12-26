@@ -28,6 +28,15 @@ pub fn qr(text: &str) -> Option<Value> {
     Some(json!({"size": q.size() + 8, "path": path}))
 }
 
+/// O texto do primeiro QR Code legível em uma imagem quadrada, um byte de cinza por ponto.
+fn scan(size: usize, gray: &[u8]) -> Option<String> {
+    if size == 0 || gray.len() != size.checked_mul(size)? {
+        return None;
+    }
+    let mut image = rqrr::PreparedImage::prepare_from_greyscale(size, size, |x, y| gray[y * size + x]);
+    image.detect_grids().iter().find_map(|g| g.decode().ok()).map(|(_, text)| text)
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "fn", rename_all = "snake_case")]
 enum Call {
@@ -39,6 +48,8 @@ enum Call {
     Save,
     Room { link: String },
     Qr { text: String },
+    /// Uma imagem da câmera, em base64.
+    Scan { size: usize, gray: String },
     /// Entrar pelo número da sala: primeira mensagem e, com a resposta, o convite.
     Knock { number: String, seed: String },
     Enter { reply: String },
@@ -62,6 +73,7 @@ fn call(text: &str) -> Value {
             Call::Restore { seed: s, saved, rtc, now } => seed(&s).and_then(|s| Engine::restore(s, &saved, rtc, now)),
             Call::Room { link } => return json!({"room": crypto::Room::parse(&link).map(|r| r.id)}),
             Call::Qr { text } => return qr(&text).unwrap_or(Value::Null),
+            Call::Scan { size, gray } => return json!({"text": crypto::unb64(&gray).and_then(|g| scan(size, &g))}),
             Call::Knock { number, seed: s } => {
                 let knock = seed(&s).and_then(|s| number::Visitor::knock(&number, rand_chacha::rand_core::SeedableRng::from_seed(s)));
                 return knock.map_or(Value::Null, |(v, slot, d)| {
@@ -111,5 +123,28 @@ pub unsafe extern "C" fn bingo_free(ptr: *mut u8) {
     unsafe {
         let len = u32::from_le_bytes(*(ptr as *const [u8; 4])) as usize + 4;
         drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_o_proprio_qr_code_mesmo_com_sombra() {
+        let link = "https://bingo.exemplo.com.br/enter#1.AbCdEfGhIjKlMnOpQrStUv.AbCdEfGhIjKlMnOpQrStUvAbCdEfGhIjKlMnOpQrStUvAbC?t=passe";
+        let q = qrcodegen::QrCode::encode_text(link, qrcodegen::QrCodeEcc::Medium).unwrap();
+        let size = 480;
+        let gray: Vec<u8> = (0..size * size)
+            .map(|i| {
+                let (x, y) = (i % size, i / size);
+                let dark = q.get_module(x as i32 / 7 - 4, y as i32 / 7 - 4);
+                // Um lado da imagem recebe menos luz.
+                (if dark { 30 } else { 120 }) + (x / 6) as u8
+            })
+            .collect();
+        assert_eq!(scan(size, &gray).as_deref(), Some(link));
+        assert_eq!(scan(size, &vec![128; size * size]), None);
+        assert_eq!(scan(size, &gray[1..]), None);
     }
 }

@@ -1,11 +1,11 @@
 // Tela do anfitrião. Roda dentro do app do iPhone e também no navegador, aberta pela página inicial.
-import { Session, expiry, load, pass, roomLink } from "./engine.js";
-import { $, LETTERS, PRIZES, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
+import { Session, expiry, load, roomLink } from "./engine.js";
+import { $, LETTERS, PRIZES, back, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
 import { player } from "./card.js";
 import { board } from "./panel.js";
 import { announce, hush, unlock } from "./voice.js";
 import { offline } from "./install.js";
-import { home, native, store } from "./native.js";
+import { home, native, opener, store } from "./native.js";
 
 const UNKNOWN = 255;
 const app = $("#app"), tabs = $("#tabs");
@@ -18,24 +18,6 @@ const keep = (change) => {
   Object.assign(prefs, change);
   store.set("prefs", JSON.stringify(prefs));
 };
-/** A página não pode mandar o cabeçalho que a entrada pede: no app quem conecta é ele, e no navegador o passe vai em um cookie. */
-const sockets = new Map();
-let opened = 0;
-function connect(url) {
-  const token = pass(address());
-  if (!native && token) document.cookie = `bingo_guest=${token}; path=/; max-age=${Math.floor((expiry(address()) - Date.now()) / 1000)}; samesite=lax${location.protocol === "https:" ? "; secure" : ""}`;
-  if (!native || !token) return new WebSocket(url);
-  const id = ++opened;
-  const ws = { readyState: 0, send: (d) => native("socket_send", { id, d }), close: () => native("socket_close", { id }) };
-  sockets.set(id, ({ d }) => {
-    if (d != null) return (ws.readyState = 1), ws.onmessage?.({ data: d });
-    ws.readyState = 3;
-    sockets.delete(id);
-    ws.onclose?.();
-  });
-  native("socket", { id, url, token });
-  return ws;
-}
 const send = (op, args) => session.input(op, args);
 /** O endereço em uso: vencido o passe, volta ao de casa. */
 const address = () => (expiry(prefs.server) < Date.now() ? defaults.server : prefs.server);
@@ -43,7 +25,7 @@ const invite = () => (address() ? roomLink(address(), view.fragment) : null);
 
 await load();
 session = new Session({
-  server: address(), key: "room", store, open: connect,
+  server: address(), key: "room", store, open: opener(address),
   on: {
     view(v) { view = v; redraw(); toTv(); },
     event(e) { announce(e, e.mode ?? view.game.mode, prefs.voice); },
@@ -57,7 +39,10 @@ stayAwake();
 if (!native) offline();
 setInterval(() => session.server !== address() && (session.use(address()), draw()), 2000);
 addEventListener("pointerdown", () => prefs.voice !== "off" && !native && unlock(), { once: true });
-window.native = (event) => { sockets.get(event.socket?.id)?.(event.socket); if (event.cast) { cast = event.cast; draw(); toTv(true); } };
+if (native) {
+  const heard = window.native;
+  window.native = (event) => { heard(event); if (event.cast) { cast = event.cast; draw(); toTv(true); } };
+}
 let sent = "";
 function toTv(force) {
   if (!native || cast.state !== "on") return;
@@ -82,7 +67,8 @@ function draw() {
   // Não troca a tela debaixo de quem está digitando ou arrastando.
   if (app.dataset.tab === tab && app.contains(document.activeElement) && document.activeElement.matches("input")) return;
   app.dataset.tab = tab;
-  app.replaceChildren(...{ game: gameTab, mine: mineTab, cards: cardsTab, room: roomTab }[tab]().flat().filter(Boolean));
+  app.replaceChildren(h("div.spread", {}, back(() => live() ? ask("O jogo fica parado até você voltar.", "Sair", leave) : leave()), castButton()),
+    ...{ game: gameTab, mine: mineTab, cards: cardsTab, room: roomTab }[tab]().flat().filter(Boolean));
 }
 
 const live = () => view.game && !view.game.over;
@@ -130,7 +116,7 @@ function gameTab() {
   const g = view.game;
   if (!live()) return setup(g);
   return [
-    h("div.spread", {}, h("h1", {}, headline(g)), castButton()),
+    h("h1", {}, headline(g)),
     now(g),
     h("div.row", {}, next(g),
       h("button", { onclick: () => { tab = "cards"; draw(); } }, "Conferir cartela")),
@@ -161,7 +147,7 @@ function setup(over) {
   const set = (change) => { document.activeElement?.blur(); keep(change); draw(); };
   const winners = over?.prizes.flatMap((p) => p.winners.map((w) => h("li", {}, PRIZES[p.prize], h("b", {}, w.name))));
   return [
-    h("div.spread", {}, h("h1", {}, over ? "Fim da partida" : "Nova partida"), castButton()),
+    h("h1", {}, over ? "Fim da partida" : "Nova partida"),
     winners?.length > 0 && h("ul.people", {}, winners),
     h("div.segment", {}, ["75", "90"].map((m) => h("button", { "aria-pressed": String(prefs.mode === m), onclick: () => set({ mode: m, prizes: null }) }, `${m} bolas`))),
     h("div", {}, h("h2", {}, "Prêmios"), all.map((p) => h("label.check", {}, h("input", {
@@ -241,7 +227,7 @@ function roomTab() {
   const server = h("input", { type: "url", value: address() ?? "", placeholder: "https://…", autocapitalize: "off", autocorrect: "off" });
   const per = [1, 2, 3, 4, 6];
   return [
-    h("div.spread", {}, h("h1", {}, "Sala"), castButton()),
+    h("h1", {}, "Sala"),
     url ? invitePanel(url, view.number, native)
       : h("p", {}, "Sem orquestrador, só dá para jogar com cartelas de papel e a TV."),
     h("section", {}, h("h2", {}, "Conexões"), h("ul.people", {},
@@ -262,7 +248,6 @@ function roomTab() {
         draw();
       },
     }, h("label.field", {}, "Endereço do orquestrador", server), h("button", {}, "Salvar endereço")),
-    h("button", { onclick: () => live() ? ask("O jogo fica parado até você voltar.", "Sair", leave) : leave() }, "Voltar ao início"),
   ];
 }
 
