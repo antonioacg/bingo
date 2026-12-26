@@ -111,7 +111,9 @@ dialog::backdrop { background: #050d18cc; }
 .alive #app { position: relative; animation: drift 480s step-end infinite; } .alive .tv { background: none; }
 @keyframes drift { 0% { transform: none; } 25% { transform: translate(.6vw, .5vh); } 50% { transform: translate(0, 1vh); } 75% { transform: translate(-.6vw, .5vh); } }
 .tv .headline { grid-column: 1 / -1; font-size: 3.4em; font-weight: 800; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tv .join { position: absolute; top: 1.6em; right: 4em; width: 11.4em; }
+.tv .join { position: absolute; bottom: 2.6em; right: 4em; width: 11.4em; }
+/* Discreto, mas com contraste de sobra para a câmera. */
+.tv .join rect { fill: #8fa8c8; } .tv .join svg { border-radius: .7em; }
 .tv .headline.won { color: var(--go); }
 .tv .spot { display: grid; place-items: center; }
 .tv .ball.huge { width: 25em; height: 25em; } .tv .huge b { font-size: 13.5em; } .tv .huge small { font-size: 4em; }
@@ -120,8 +122,8 @@ dialog::backdrop { background: #050d18cc; }
 .tv .board { gap: .5em; align-content: center; } .tv .board > div { gap: .5em; }
 .tv .board i { font-size: 1.9em; padding: .62em 0; } .tv .m90 i { font-size: 1.7em; padding: .28em 0; }
 .tv .board b { font-size: 2.8em; }
-.tv.open .headline { margin-right: 4.2em; }
-.tv.open .m90 { align-content: end; } .tv.open .m90 i { padding: .2em 0; }
+.tv.open { grid-template-rows: auto 1fr 11.4em; } .tv.open .side { padding-right: 8em; } .tv.open .last { align-items: center; }
+.tv.open .m90 i { padding: .2em 0; }
 .tv .side { display: flex; align-items: center; justify-content: space-between; font-size: 1.7em; color: var(--soft); }
 .tv.wait { grid-template: 1fr auto / 1fr 24em; align-items: center; } .tv.dense { grid-template-columns: 1fr 41em; } .tv.wait strong { display: block; font-size: 5.6em; line-height: 1.2; color: var(--go); font-variant-numeric: tabular-nums; } .tv.wait h1 { font-size: 7em; } .tv.wait p { font-size: 2.2em; }
 
