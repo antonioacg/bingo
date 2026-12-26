@@ -503,6 +503,7 @@ test("a página da TV no Chromecast desenha o que o iPhone manda, sem entrar na 
   const tv = await context.newPage(), errors = [], sockets = [];
   tv.on("pageerror", (e) => errors.push(String(e)));
   tv.on("websocket", (w) => sockets.push(w.url()));
+  await tv.clock.install();
   await tv.goto(`${server.url}/tv`);
   await tv.waitForFunction(() => window.started);
   assert.deepEqual(await tv.evaluate(() => [window.channel, window.started.customNamespaces[window.channel], window.started.disableIdleTimeout]), ["urn:x-cast:app.bingo", "JSON", true]);
@@ -516,6 +517,12 @@ test("a página da TV no Chromecast desenha o que o iPhone manda, sem entrar na 
   await tell({ ...game, drawn: [7, 22, 61] });
   await tv.getByText("3 de 75 bolas").waitFor();
   await tv.screenshot({ path: `${shots}/tv-chromecast.png` });
+  // O vídeo do fundo segura o protetor de tela e para quando o jogo fica sem novidade.
+  assert.deepEqual(await tv.evaluate(() => { const v = document.querySelector("video"); return [v.muted, v.loop, v.paused]; }), [true, true, false]);
+  await tv.clock.fastForward(21 * 60_000);
+  assert.equal(await tv.evaluate(() => document.querySelector("video").paused), true);
+  await tell({ ...game, drawn: [7, 22, 61, 3] });
+  assert.equal(await tv.evaluate(() => document.querySelector("video").paused), false);
   assert.deepEqual([sockets, errors], [[], []]);
   await context.close();
   await server.stop();
@@ -654,7 +661,8 @@ test("o anfitrião joga com a própria cartela, e no sorteio do app ninguém esc
   await host.locator(".card").waitFor({ state: "detached" });
   // Não conta como convidado na lista da sala.
   await press(button(host, "Sala"));
-  assert.equal(await host.locator(".people li").filter({ hasText: "Antônio" }).count(), 0);
+  // Nas conexões o anfitrião aparece uma vez, com o nome com que joga.
+  assert.deepEqual(await host.locator(".people li").filter({ hasText: "Antônio" }).allTextContents(), ["Antônio (você)Ligado"]);
   assert.deepEqual(all.flatMap((p) => p.errors), []);
   await server.stop();
 });
@@ -808,21 +816,25 @@ test("as configurações mudam entre as partidas e até sair a primeira bola", {
   await press(button(host, "Começar"));
   await Promise.all([bia, caio].map((p) => p.getByText("Valendo: Linha").waitFor()));
   const card = await column(bia, 0);
-  // Já começou, mas sem bola: vale só a cartela cheia, com as mesmas cartelas e sem novo anúncio.
-  await press(host.getByLabel("Linha ou coluna"));
-  await Promise.all([bia, caio].map((p) => p.getByText("Valendo: Cartela cheia").waitFor()));
-  assert.equal(await host.getByLabel("Cartela cheia").isDisabled(), true);
-  assert.deepEqual(await column(bia, 0), card);
-  await host.screenshot({ path: `${shots}/ate-a-primeira-bola.png`, fullPage: true });
-  await press(host.getByLabel("Linha ou coluna"));
+  // Com a cartela cheia vale tudo, e o resto fica marcado e travado.
+  const boxes = ["Linha ou coluna", "A diagonal também vale", "Cartela cheia"];
+  const state = () => Promise.all(boxes.map(async (n) => [await host.getByLabel(n).isChecked(), await host.getByLabel(n).isDisabled()]));
+  assert.deepEqual(await state(), [[true, true], [true, true], [true, false]]);
+  // Já começou, mas sem bola: ainda muda, com as mesmas cartelas e sem novo anúncio. Todos veem, também na TV.
   await press(host.getByLabel("Cartela cheia"));
-  await press(button(host, "Globo de verdade"));
-  await bia.getByText("Valendo: Linha, coluna ou diagonal").waitFor();
-  // Todos veem se a diagonal vale, também na TV.
+  assert.deepEqual(await state(), [[true, true], [true, false], [false, false]]);
   await press(host.getByLabel("A diagonal também vale"));
-  await Promise.all([bia, tv].map((p) => p.getByText("Valendo: Linha ou coluna").waitFor()));
-  await host.screenshot({ path: `${shots}/diagonal.png` });
-  await tv.screenshot({ path: `${shots}/tv-diagonal.png` });
+  await Promise.all([bia, caio, tv].map((p) => p.getByText("Valendo: Linha ou coluna").waitFor()));
+  await press(host.getByLabel("Cartela cheia"));
+  await bia.getByText("Valendo: Linha, coluna ou diagonal").waitFor();
+  assert.deepEqual(await state(), [[true, true], [true, true], [true, false]]);
+  await host.screenshot({ path: `${shots}/premios.png` });
+  // Sem a cartela cheia, volta o que o anfitrião tinha deixado.
+  await press(host.getByLabel("Cartela cheia"));
+  assert.deepEqual(await state(), [[true, true], [false, false], [false, false]]);
+  await bia.getByText("Valendo: Linha ou coluna").waitFor();
+  assert.deepEqual(await column(bia, 0), card);
+  await press(button(host, "Globo de verdade"));
   assert.deepEqual((await host.evaluate(() => window.played)).filter((n) => n.startsWith("start")), ["start.mp3"]);
   // Saiu bola: as configurações somem.
   for (const n of card) await mark(host, n);
@@ -839,10 +851,7 @@ test("as configurações mudam entre as partidas e até sair a primeira bola", {
   await press(button(host, "75 bolas"));
   await bia.locator(".card.m75").waitFor();
   // Ir e voltar, mudar no meio do jogo ou fechar a página: as últimas escolhas ficam.
-  const kept = async () => {
-    await host.getByLabel("Linha ou coluna").waitFor();
-    return Promise.all(["Linha ou coluna", "A diagonal também vale", "Cartela cheia"].map((n) => host.getByLabel(n).isChecked()));
-  };
+  const kept = async () => (await host.getByLabel("Linha ou coluna").waitFor(), (await state()).map((x) => x[0]));
   assert.deepEqual(await kept(), [true, false, false]);
   await press(button(host, "O app sorteia"));
   await press(button(host, "Sortear bola"));

@@ -19,6 +19,20 @@ function show(view, invite) {
   $("#app").replaceChildren(panel(view, invite));
   return true;
 }
+
+let video, rest;
+/** A TV liga o protetor de tela sobre uma imagem parada, mas não sobre um vídeo em tela cheia. O nosso é só o
+ * fundo, em movimento lento. Sem novidade no jogo ele para, e a TV volta a cuidar da própria tela. */
+function awake() {
+  if (!video) {
+    video = Object.assign(document.createElement("video"), { src: "tv.mp4", muted: true, loop: true, className: "backdrop" });
+    document.body.prepend(video);
+    document.body.classList.add("alive");
+  }
+  video.play().catch(() => {});
+  clearTimeout(rest);
+  rest = setTimeout(() => video.pause(), 20 * 60_000);
+}
 window.show = show;
 show({ game: null });
 
@@ -29,6 +43,7 @@ if (location.hash.length > 1) {
 } else if (location.search !== "?image") {
   await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: SDK, onload: ok, onerror: no })));
   const context = cast.framework.CastReceiverContext.getInstance();
-  context.addCustomMessageListener(CHANNEL, ({ data }) => show(data.view, data.invite));
-  context.start({ disableIdleTimeout: true, customNamespaces: { [CHANNEL]: "JSON" } });
+  context.addCustomMessageListener(CHANNEL, ({ data }) => show(data.view, data.invite) && awake());
+  // O vídeo do fundo é nosso: a biblioteca não precisa dos tocadores dela.
+  context.start({ disableIdleTimeout: true, skipPlayersLoad: true, customNamespaces: { [CHANNEL]: "JSON" } });
 }

@@ -150,7 +150,17 @@ function interval(value, change) {
   }));
 }
 
-const start = () => send("new_game", { mode: prefs.mode, prizes: prefs[`prizes${prefs.mode}`], auto: prefs.auto, interval: prefs.interval, globe: prefs.globe, diagonal: prefs.diagonal });
+/** Os prêmios da próxima partida. A cartela cheia vem com todos os outros; sem ela, vale o que o anfitrião deixou marcado. */
+function prizes() {
+  const others = prefs.mode === "75" ? ["line"] : ["line", "two_lines"];
+  const kept = prefs[`prizes${prefs.mode}`] ?? [...others, "full"];
+  const full = kept.includes("full"), some = others.filter((p) => kept.includes(p));
+  return { full, others, chosen: full || !some.length ? others : some, diagonal: full || prefs.diagonal };
+}
+function start() {
+  const { full, chosen, diagonal } = prizes();
+  send("new_game", { mode: prefs.mode, prizes: full ? [...chosen, "full"] : chosen, auto: prefs.auto, interval: prefs.interval, globe: prefs.globe, diagonal });
+}
 
 /** O fim de uma partida e o começo da próxima. */
 function setup(over) {
@@ -165,10 +175,11 @@ function setup(over) {
 
 /** O que vale na partida: a próxima, ou a que já começou mas ainda não tem bola. */
 function settings() {
-  const all = prefs.mode === "75" ? ["line", "full"] : ["line", "two_lines", "full"];
-  // Cada tipo de bingo lembra os seus prêmios.
-  const key = `prizes${prefs.mode}`;
-  const chosen = all.filter((p) => !prefs[key] || prefs[key].includes(p));
+  const { full, others, chosen, diagonal } = prizes();
+  const key = `prizes${prefs.mode}`, kept = prefs[key] ?? [...others, "full"];
+  /** Liga ou desliga um prêmio sem esquecer os outros. */
+  const turn = (p) => (e) => set({ [key]: e.target.checked ? [...kept, p] : kept.filter((x) => x !== p) });
+  const check = (name, checked, disabled, onchange) => h("label.check", {}, h("input", { type: "checkbox", checked, disabled, onchange }), name);
   const set = (change) => {
     document.activeElement?.blur();
     keep(change);
@@ -179,15 +190,11 @@ function settings() {
   };
   return [
     h("div.segment", {}, ["75", "90"].map((m) => h("button", { "aria-pressed": String(prefs.mode === m), onclick: () => prefs.mode === m || set({ mode: m }) }, `${m} bolas`))),
-    h("div", {}, h("h2", {}, "Prêmios"), all.map((p) => h("label.check", {}, h("input", {
-      type: "checkbox", checked: chosen.includes(p),
+    h("div", {}, h("h2", {}, "Prêmios"),
       // Sempre sobra ao menos um prêmio.
-      disabled: chosen.length === 1 && chosen[0] === p,
-      onchange: (e) => set({ [key]: all.filter((x) => (x === p ? e.target.checked : chosen.includes(x))) }),
-    }), p === "line" && prefs.mode === "75" ? "Linha ou coluna" : PRIZES[p])),
-      prefs.mode === "75" && chosen.includes("line") && h("label.check", {}, h("input", {
-        type: "checkbox", checked: prefs.diagonal, onchange: (e) => set({ diagonal: e.target.checked }),
-      }), "A diagonal também vale")),
+      others.map((p) => check(p === "line" && prefs.mode === "75" ? "Linha ou coluna" : PRIZES[p], chosen.includes(p), full || (chosen.length === 1 && chosen[0] === p), turn(p))),
+      prefs.mode === "75" && check("A diagonal também vale", diagonal, full, (e) => set({ diagonal: e.target.checked })),
+      check(PRIZES.full, full, false, turn("full"))),
     h("div.stack", {},
       h("h2", {}, "Sorteio"),
       h("div.segment", {}, [[false, "O app sorteia"], [true, "Globo de verdade"]].map(([globe, name]) =>
@@ -261,7 +268,7 @@ function roomTab() {
     url ? invitePanel(url, view.number, native)
       : h("p", {}, "Sem orquestrador, só dá para jogar com cartelas de papel e a TV."),
     h("section", {}, h("h2", {}, "Conexões"), h("ul.people", {},
-      h("li", {}, "Orquestrador", h(`span.link.${view.relay ? "direct" : "off"}`, {}, view.relay ? "Ligado" : "Desligado")),
+      h("li", {}, view.me ? `${view.me.name} (você)` : "Você (anfitrião)", h(`span.link.${view.relay ? "direct" : "off"}`, {}, view.relay ? "Ligado" : "Desligado")),
       view.people.map((p) => h("li", {}, p.name + (p.out ? " (de fora)" : ""), h(`span.link.${p.link.path}`, {}, linkText(p.link) + (p.link.path === "relay" && p.link.trying ? " · tentando direta" : "")))),
       !view.people.length && h("li", {}, h("p", {}, "Ninguém entrou ainda.")))),
     h("section.stack", {}, h("h2", {}, "Cartelas por jogador"),

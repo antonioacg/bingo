@@ -22,10 +22,21 @@ final class Caster: NSObject, GCKSessionManagerListener, GCKGenericChannelDelega
         GCKCastContext.setSharedInstanceWith(options)
         GCKCastContext.sharedInstance().sessionManager.add(shared)
         shared.channel.delegate = shared
+        // A resposta ao pedido de rede local devolve o foco ao app: a busca que começou sem ela não acha nada.
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if GCKCastContext.sharedInstance().discoveryManager.discoveryActive { shared.search() } }
+        }
+    }
+
+    /// Procura TVs, recomeçando do zero enquanto não achar nenhuma.
+    private func search() {
+        let discovery = GCKCastContext.sharedInstance().discoveryManager
+        if discovery.discoveryActive, discovery.deviceCount == 0 { discovery.stopDiscovery() }
+        discovery.startDiscovery()
     }
 
     func pick() {
-        GCKCastContext.sharedInstance().discoveryManager.startDiscovery()
+        search()
         GCKCastContext.sharedInstance().presentCastDialog()
     }
 
