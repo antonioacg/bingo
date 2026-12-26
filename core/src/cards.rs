@@ -8,6 +8,8 @@ use sha2::Sha256;
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const TAG_BITS: u32 = 25;
+/// Começo do que vai no QR Code da cartela impressa.
+const QR: &str = "BINGO:";
 pub const MAX_SERIAL: u32 = 1 << 24;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -15,6 +17,20 @@ pub struct Card {
     pub code: String,
     pub mode: Mode,
     pub grid: Grid,
+    /// O que vai no QR Code da cartela impressa.
+    #[serde(default)]
+    pub qr: String,
+}
+
+/// O sistema de código da sala. O formato já diz qual é, e os dois não se misturam.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Codes {
+    /// `14-407`: número de série e três dígitos de conferência. Bom de digitar e de ditar.
+    #[default]
+    Short,
+    /// `0000E-9SX02`: número de série e etiqueta de 25 bits. Não dá para inventar.
+    Long,
 }
 
 fn mac(key: &[u8; 32], what: &[u8], id: u32) -> [u8; 32] {
@@ -29,41 +45,91 @@ fn tag(key: &[u8; 32], id: u32) -> u64 {
     (u32::from_be_bytes([t[0], t[1], t[2], t[3]]) >> (32 - TAG_BITS)) as u64
 }
 
-pub fn card(key: &[u8; 32], mode: Mode, serial: u32) -> Card {
-    let id = (serial % MAX_SERIAL) | if mode == Mode::B90 { MAX_SERIAL } else { 0 };
-    let bits = ((id as u64) << TAG_BITS) | tag(key, id);
-    let chars: String = (0..10).rev().map(|i| ALPHABET[(bits >> (i * 5)) as usize & 31] as char).collect();
+/// Os três dígitos do código curto. O último diz o tipo de bingo: par nas 75 bolas, ímpar nas 90.
+fn digits(key: &[u8; 32], mode: Mode, id: u32) -> u32 {
+    let t = mac(key, b"bingo/short", id);
+    u32::from_be_bytes([t[0], t[1], t[2], t[3]]) % 500 * 2 + (mode == Mode::B90) as u32
+}
+
+fn base32(bits: u64, count: u32) -> String {
+    (0..count).rev().map(|i| ALPHABET[(bits >> (i * 5)) as usize & 31] as char).collect()
+}
+
+pub fn card(key: &[u8; 32], mode: Mode, serial: u32, codes: Codes) -> Card {
+    let serial = serial % MAX_SERIAL;
+    let id = serial | if mode == Mode::B90 { MAX_SERIAL } else { 0 };
+    let tag = base32(tag(key, id), 5);
     let mut rng = ChaCha20Rng::from_seed(mac(key, b"bingo/grid", id));
     let grid = match mode {
         Mode::B75 => grid75(&mut rng),
         Mode::B90 => grid90(&mut rng),
     };
-    Card { code: format!("{}-{}", &chars[..5], &chars[5..]), mode, grid }
+    let (code, qr) = match codes {
+        Codes::Short => {
+            let code = format!("{serial}-{:03}", digits(key, mode, id));
+            let qr = format!("{QR}{code}-{tag}");
+            (code, qr)
+        }
+        Codes::Long => {
+            let code = format!("{}-{tag}", base32(id as u64, 5));
+            let qr = format!("{QR}{code}");
+            (code, qr)
+        }
+    };
+    Card { code, mode, grid, qr }
 }
 
-/// Refaz a cartela do código digitado. `None` se não foi este anfitrião que a emitiu.
-pub fn from_code(key: &[u8; 32], text: &str) -> Option<Card> {
-    let text = text.to_uppercase();
-    let mut bits = 0u64;
-    let mut count = 0;
-    for ch in text.chars().filter(|c| *c != '-' && !c.is_whitespace()) {
-        let ch = match ch {
-            'O' => '0',
-            'I' | 'L' => '1',
-            c => c,
-        };
-        bits = (bits << 5) | ALPHABET.iter().position(|a| *a as char == ch)? as u64;
-        count += 1;
-        if count > 10 {
-            return None;
-        }
-    }
-    let id = (bits >> TAG_BITS) as u32;
-    if count != 10 || bits & ((1 << TAG_BITS) - 1) != tag(key, id) {
+/// As partes de um código digitado ou lido do QR Code, sem as letras que se confundem com números.
+fn parts(text: &str) -> Vec<String> {
+    let text = text.trim().to_uppercase();
+    let plain = |c: char| match c {
+        'O' => '0',
+        'I' | 'L' => '1',
+        c => c,
+    };
+    let parts = text.strip_prefix(QR).unwrap_or(&text).split('-');
+    parts.map(|p| p.chars().filter(|c| !c.is_whitespace()).map(plain).collect::<String>()).filter(|p| !p.is_empty()).collect()
+}
+
+/// De que sistema é o código, só pelo formato: `14-407` (no QR Code, `14-407-9SX02`) ou `0000E-9SX02`.
+pub fn codes_of(text: &str) -> Option<Codes> {
+    let parts = parts(text);
+    let all = parts.concat();
+    let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if !all.bytes().all(|b| ALPHABET.contains(&b)) {
         return None;
     }
-    let mode = if id & MAX_SERIAL != 0 { Mode::B90 } else { Mode::B75 };
-    Some(card(key, mode, id & (MAX_SERIAL - 1)))
+    match parts.as_slice() {
+        [serial, check, tag] if number(serial) && serial.len() < 9 && number(check) && check.len() == 3 && tag.len() == 5 => Some(Codes::Short),
+        [_] | [_, _] if all.len() == 10 => Some(Codes::Long),
+        [_] | [_, _] if (4..10).contains(&all.len()) && number(&all) => Some(Codes::Short),
+        _ => None,
+    }
+}
+
+/// Refaz a cartela do código. `None` se não foi este anfitrião que a emitiu.
+pub fn from_code(key: &[u8; 32], text: &str) -> Option<Card> {
+    let codes = codes_of(text)?;
+    let parts = parts(text);
+    let (serial, mode) = match codes {
+        Codes::Short => {
+            let short = if parts.len() == 3 { parts[..2].concat() } else { parts.concat() };
+            let (serial, check) = short.split_at(short.len() - 3);
+            (serial.parse().ok()?, if check.parse::<u32>().ok()? % 2 == 1 { Mode::B90 } else { Mode::B75 })
+        }
+        Codes::Long => {
+            let id = parts.concat().bytes().take(5).fold(0, |n, b| n << 5 | ALPHABET.iter().position(|a| *a == b).unwrap() as u32);
+            (id & (MAX_SERIAL - 1), if id & MAX_SERIAL != 0 { Mode::B90 } else { Mode::B75 })
+        }
+    };
+    if serial >= MAX_SERIAL {
+        return None;
+    }
+    let card = card(key, mode, serial, codes);
+    // O do QR Code traz também a etiqueta inteira.
+    let right = self::parts(if parts.len() == 3 { &card.qr } else { &card.code }).concat();
+    let given = parts.concat();
+    (given.trim_start_matches('0') == right.trim_start_matches('0')).then_some(card)
 }
 
 /// Inteiro uniforme em 0..n, sem viés.
