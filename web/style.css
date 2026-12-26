@@ -89,10 +89,12 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 /* Com a cartela na tela: bola, botão e cartela inteira de uma vez. */
 main.play { gap: 10px; padding-top: calc(env(safe-area-inset-top) + 6px); }
 main.play.tabbed { padding-bottom: calc(env(safe-area-inset-bottom) + 72px); }
+.play h2 { line-height: 1.2; } .play button { padding-block: 10px; min-height: 44px; }
 .play .now { gap: 12px; } .play .now .stack { gap: 4px; }
 .play .now .ball.huge { width: 72px; height: 72px; } .play .now .huge b { font-size: 36px; } .play .now .huge small { font-size: 13px; }
 .play .last { min-height: 36px; } .play .last .ball { width: 36px; height: 36px; } .play .last b { font-size: 16px; } .play .last small { font-size: 8px; }
 .play .card { padding: 8px 10px; } .play .card table { border-spacing: 4px 3px; }
+.play .card td button { padding: 0; min-height: 0; }
 .play .m75 td button { aspect-ratio: auto; height: clamp(38px, 5.7dvh, 64px); }
 .edit { display: grid; gap: 4px; }
 .edit input { min-height: 46px; padding: 0; text-align: center; font-weight: 700; border-radius: 8px; }
