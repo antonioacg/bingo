@@ -208,14 +208,13 @@ async fn conexao_acaba_no_prazo_do_passe() {
     let (mut host, _) = open(&addr, ROOM, 1, ROOM).await;
     for (key, name, start) in [(2, "authorization", "Bearer "), (3, "cookie", "a=b; bingo_guest=")] {
         let now = clock();
-        let (_ws, ready) = open_with(&addr, ROOM, key, ROOM, Some((name, format!("{start}{}", pass(now + 3))))).await;
+        let (_ws, ready) = open_with(&addr, ROOM, key, ROOM, Some((name, format!("{start}{}", pass(now + 2))))).await;
         assert_eq!(ready.unwrap()["t"], "ready");
         let id = next(&mut host).await.unwrap()["id"].clone();
         std::mem::forget(_ws);
         // Só ela cai; o anfitrião, sem passe, continua.
-        let left = timeout(Duration::from_secs(5), next(&mut host)).await;
-        assert_eq!(left.unwrap().unwrap(), json!({"t": "leave", "id": id}));
-        assert!(clock() >= now + 2);
+        assert_eq!(next(&mut host).await.unwrap(), json!({"t": "leave", "id": id}));
+        assert!(clock() >= now + 1);
     }
     // Vencido: nem entra, pela sala ou pelo número.
     for path in [format!("room/{ROOM}"), "number/1234".into()] {
