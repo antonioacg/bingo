@@ -30,10 +30,14 @@ export function unlock() {
 }
 /** Os jeitos de dizer a letra, com o começo do nome dos áudios. Em `off` quem fala é o anfitrião. */
 export const STYLES = { letter: "75", phonetic: "75f", brazilian: "75b" };
-export function announce(event, mode, style) {
-  if (style === "off") return;
+let told;
+/** Com o bingo automático (`calls`) o aviso vem junto com a bola: espera o número acabar e sai uma vez por prêmio. */
+export function announce(event, mode, style, calls) {
+  const again = calls && event.k === "check" && told?.k === "check" && told.check.prize === event.check.prize;
+  told = event;
+  if (style === "off" || again) return;
   if (event.k === "ball") say(`${mode === "75" ? STYLES[style] : mode}-${event.n}`, true);
   else if (event.k === "new") say("start", true);
   else if (event.k === "end") say("end");
-  else if (event.k === "check") say(event.check.ok ? `won-${event.check.prize}` : "not-yet", true);
+  else if (event.k === "check") say(event.check.ok ? `won-${event.check.prize}` : "not-yet", !calls);
 }

@@ -111,6 +111,7 @@ function draw(v) {
   const started = game && !game.over && drawn.length > 0;
   const live = game && !game.over && game.prizes.some((p) => !p.winners.length);
   const focus = document.activeElement?.dataset?.key;
+  app.classList.add("play");
   app.replaceChildren(...[
     h("div.spread", {}, back(() => popup(() => [h("h2", {}, "Sair da sala?"), h("p", {}, "Sua cartela fica guardada se você voltar."), h("button.go", { onclick: () => (location.href = location.pathname) }, "Sair")])),
       h("button.plain", { onclick: details }, h(`span.link.${v.host.path}`, {}, v.host.path === "off" ? "Sem conexão" : v.name))),
@@ -126,7 +127,6 @@ function draw(v) {
     ...(v.out ? [] : v.cards).map((c) => mine.card(c, game, v.claiming)),
     v.cards.length === 0 && !v.out && h("p", {}, "Esperando o anfitrião mandar sua cartela."),
     h("div.row", {},
-      !v.out && mine.autoMark(),
       h("button", { onclick: () => popup(() => [h("h2", {}, "Convidar alguém"), invitePanel(link, view.number, native)]) }, "Convidar"),
       !started && !v.out && v.cards.length > 0 && h("button", { onclick: () => session.input("swap") }, "Trocar cartela"),
       !v.out && v.cards.length > 0 && h("button", { onclick: () => session.input("sit_out", { on: true }) }, live ? "Ficar de fora desta partida" : "Pular a próxima partida")),

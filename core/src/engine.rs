@@ -106,6 +106,10 @@ pub enum In {
         globe: bool,
         #[serde(default = "crate::rules::yes")]
         diagonal: bool,
+        #[serde(default)]
+        mark: bool,
+        #[serde(default)]
+        call: bool,
     },
     Draw,
     Mark { n: u8 },
@@ -491,7 +495,7 @@ impl Engine {
 
     fn command(&mut self, input: In) {
         match input {
-            In::NewGame { mode, prizes, auto, interval, globe, diagonal } => {
+            In::NewGame { mode, prizes, auto, interval, globe, diagonal, mark, call } => {
                 // Até sair a primeira bola, mudar as configurações refaz a mesma partida: quem pediu para
                 // ficar de fora dela continua fora, e um sorteio automático pausado segue pausado.
                 let open = self.log.state.as_ref().filter(|g| !g.over && g.drawn.is_empty()).map(|g| (g.id, g.paused));
@@ -501,7 +505,7 @@ impl Engine {
                 let prizes = prizes.filter(|p| !p.is_empty()).unwrap_or(mode.prizes());
                 let changed_mode = self.log.state.as_ref().is_some_and(|g| g.mode != mode);
                 let interval = interval.clamp(3, 60);
-                if self.emit(Kind::New { game, mode, prizes, auto, interval, globe, diagonal }) {
+                if self.emit(Kind::New { game, mode, prizes, auto, interval, globe, diagonal, mark, call }) {
                     self.next_ball = self.now + self.interval();
                     // As cartelas valem para os dois modos pelo número de série; ao trocar, reenvia.
                     if changed_mode || game == 1 && open.is_none() {
@@ -514,7 +518,7 @@ impl Engine {
             }
             In::Draw => self.draw(),
             In::Mark { n } if self.log.state.as_ref().is_some_and(|g| g.globe) => {
-                self.emit(Kind::Ball { n });
+                self.ball(n);
             }
             In::Undo => {
                 if let Some(n) = self.log.state.as_ref().and_then(|g| g.drawn.last().copied()) {
@@ -607,8 +611,27 @@ impl Engine {
             return self.notice("Todas as bolas já saíram", false);
         }
         let n = left[cards::below(&mut self.rng, left.len() as u32) as usize];
-        self.emit(Kind::Ball { n });
+        self.ball(n);
         self.next_ball = self.now + self.interval();
+    }
+
+    /// Uma bola nova e, se combinado, o bingo de cada cartela dos celulares que ela fechou.
+    fn ball(&mut self, n: u8) {
+        if !self.emit(Kind::Ball { n }) {
+            return;
+        }
+        let Some(g) = self.log.state.clone().filter(|g| g.call) else { return };
+        let key = self.key();
+        let playing = self.host.as_ref().unwrap().players.values().filter(|p| p.skip.game != g.id);
+        let all: Vec<_> = playing.flat_map(|p| p.serials.iter().map(|s| (p.name.clone(), cards::card(&key, g.mode, *s)))).collect();
+        for (name, card) in all {
+            // A mesma bola pode fechar mais de um prêmio na mesma cartela.
+            while let Some(check) = self.log.state.as_ref().map(|g| g.verify(&name, &card.code, &card.grid)).filter(|c| c.ok) {
+                if !self.emit(Kind::Check { check }) {
+                    return;
+                }
+            }
+        }
     }
 
     fn check(&self, code: Option<String>, grid: Option<Grid>, name: &str) -> Result<Check, &'static str> {
