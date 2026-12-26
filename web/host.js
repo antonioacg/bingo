@@ -192,8 +192,8 @@ function settings() {
     h("div.segment", {}, ["75", "90"].map((m) => h("button", { "aria-pressed": String(prefs.mode === m), onclick: () => prefs.mode === m || set({ mode: m }) }, `${m} bolas`))),
     h("div", {}, h("h2", {}, "Prêmios"),
       // Sempre sobra ao menos um prêmio.
-      others.map((p) => check(p === "line" && prefs.mode === "75" ? "Linha ou coluna" : PRIZES[p], chosen.includes(p), full || (chosen.length === 1 && chosen[0] === p), turn(p))),
-      prefs.mode === "75" && check("A diagonal também vale", diagonal, full, (e) => set({ diagonal: e.target.checked })),
+      h("div.row", {}, others.map((p) => check(p === "line" && prefs.mode === "75" ? "Linha ou coluna" : PRIZES[p], chosen.includes(p), full || (chosen.length === 1 && chosen[0] === p), turn(p))),
+        prefs.mode === "75" && check("Diagonal", diagonal, full, (e) => set({ diagonal: e.target.checked }))),
       check(PRIZES.full, full, false, turn("full"))),
     h("div", {}, h("h2", {}, "Cartelas nos celulares"),
       check("Marcar sozinho", prefs.mark, false, (e) => set({ mark: e.target.checked })),

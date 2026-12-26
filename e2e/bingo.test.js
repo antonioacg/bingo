@@ -830,13 +830,13 @@ test("as configurações mudam entre as partidas e até sair a primeira bola", {
   await Promise.all([bia, caio].map((p) => p.getByText("Valendo: Linha").waitFor()));
   const card = await column(bia, 0);
   // Com a cartela cheia vale tudo, e o resto fica marcado e travado.
-  const boxes = ["Linha ou coluna", "A diagonal também vale", "Cartela cheia"];
+  const boxes = ["Linha ou coluna", "Diagonal", "Cartela cheia"];
   const state = () => Promise.all(boxes.map(async (n) => [await host.getByLabel(n).isChecked(), await host.getByLabel(n).isDisabled()]));
   assert.deepEqual(await state(), [[true, true], [true, true], [true, false]]);
   // Já começou, mas sem bola: ainda muda, com as mesmas cartelas e sem novo anúncio. Todos veem, também na TV.
   await press(host.getByLabel("Cartela cheia"));
   assert.deepEqual(await state(), [[true, true], [true, false], [false, false]]);
-  await press(host.getByLabel("A diagonal também vale"));
+  await press(host.getByLabel("Diagonal"));
   await Promise.all([bia, caio, tv].map((p) => p.getByText("Valendo: Linha ou coluna").waitFor()));
   await press(host.getByLabel("Cartela cheia"));
   await bia.getByText("Valendo: Linha, coluna ou diagonal").waitFor();
