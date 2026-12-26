@@ -7,9 +7,12 @@ player.onended = player.onerror = () => {
   const next = queue.shift();
   if (next) play(next);
 };
+let turn = 0;
 function play(name) {
+  const mine = ++turn;
   player.src = `voice/${name}.mp3`;
-  player.play().catch(() => (queue = []));
+  // Sem licença para tocar, esquece a fila. Interrompido pelo áudio seguinte, a fila já é dele.
+  player.play().catch(() => mine === turn && (queue = []));
 }
 export function say(name, now = false) {
   if (app) return void app.postMessage({ cmd: "say", name, now });

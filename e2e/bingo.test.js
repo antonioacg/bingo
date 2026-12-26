@@ -285,7 +285,7 @@ test("a voz fala a letra, o fonético ou nada, como o anfitrião escolher", { ti
 test("um toque não se perde quando a tela muda debaixo do dedo", { timeout: 60_000 }, async () => {
   const { server, host, caio } = await party({ rtc: false });
   await press(button(host, "Jogo"));
-  await globe(host);
+  await globe(host, { alone: false });
   const [a, b] = await column(caio, 0);
   await mark(host, a);
   await caio.getByText("1 de 75 bolas").waitFor();
