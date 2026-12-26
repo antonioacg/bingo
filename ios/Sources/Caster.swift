@@ -13,8 +13,8 @@ final class Caster: NSObject, GCKSessionManagerListener, GCKGenericChannelDelega
         let options = GCKCastOptions(discoveryCriteria: GCKDiscoveryCriteria(applicationID: page ?? kGCKDefaultMediaReceiverApplicationID))
         // O volume da TV fica com o controle dela: a voz sai do iPhone.
         options.physicalVolumeButtonsWillControlDeviceVolume = false
-        // A imagem é servida pelo app, então a transmissão continua quando ele volta do segundo plano.
-        options.suspendSessionsWhenBackgrounded = false
+        // Fora da tela o iOS congela o app e a ligação com a TV cai. A biblioteca a refaz na volta.
+        options.suspendSessionsWhenBackgrounded = true
         // A busca começa em `pick`: sem isto ela espera um toque no botão do Google, que não usamos. Assim o
         // iPhone só pede acesso à rede local a quem vai mostrar o jogo na TV.
         options.startDiscoveryAfterFirstTapOnCastButton = false
@@ -66,6 +66,7 @@ final class Caster: NSObject, GCKSessionManagerListener, GCKGenericChannelDelega
     }
     func castChannelDidConnect(_: GCKGenericChannel) { tell("on", GCKCastContext.sharedInstance().sessionManager.currentCastSession) }
     func cast(_: GCKGenericChannel, didReceiveTextMessage _: String, withNamespace _: String) {}
+    func sessionManager(_: GCKSessionManager, didSuspend session: GCKCastSession, with _: GCKConnectionSuspendReason) { tell("busy", session) }
     func sessionManager(_: GCKSessionManager, didEnd _: GCKCastSession, withError _: Error?) { tell("none") }
     func sessionManager(_: GCKSessionManager, didFailToStart _: GCKCastSession, withError _: Error) { tell("none") }
 }
