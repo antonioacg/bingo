@@ -1,5 +1,5 @@
 // Tela do anfitrião. Roda dentro do app do iPhone e também no navegador, aberta pela página inicial.
-import { Session, call, expiry, load, roomLink } from "./engine.js";
+import { call, expiry, load, pass, roomLink, Session } from "./engine.js";
 import { $, LETTERS, PRIZES, back, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
 import { player } from "./card.js";
 import { board } from "./panel.js";
@@ -12,8 +12,8 @@ const app = $("#app"), tabs = $("#tabs");
 let tab = "game", view, session, cast = { state: "none" };
 const defaults = { server: home, mode: "75", prizes75: null, prizes90: null, auto: false, globe: false, diagonal: true, interval: 8, voice: "letter" };
 const prefs = { ...defaults, ...JSON.parse((await store.get("prefs")) ?? "{}") };
-// No navegador o orquestrador é sempre o que entregou a página; só o passe pode vir junto.
-if (!native && new URL(prefs.server).origin !== location.origin) prefs.server = location.origin;
+// O orquestrador é sempre o de `home`; só o passe pode vir junto, e quem o guarda é a página inicial.
+if (!home || !pass(prefs.server) || new URL(prefs.server).origin !== new URL(home).origin) prefs.server = home;
 const keep = (change) => {
   Object.assign(prefs, change);
   store.set("prefs", JSON.stringify(prefs));
@@ -261,30 +261,18 @@ function printing() {
 
 function roomTab() {
   const url = invite();
-  const server = h("input", { type: "url", value: address() ?? "", placeholder: "https://…", autocapitalize: "off", autocorrect: "off" });
   const per = [1, 2, 3, 4, 6];
   return [
     h("h1", {}, "Sala"),
     url ? invitePanel(url, view.number, native)
       : h("p", {}, "Sem orquestrador, só dá para jogar com cartelas de papel e a TV."),
     h("section", {}, h("h2", {}, "Conexões"), h("ul.people", {},
-      h("li", {}, view.me ? `${view.me.name} (você)` : "Você (anfitrião)", h(`span.link.${view.relay ? "direct" : "off"}`, {}, view.relay ? "Ligado" : "Desligado")),
+      h("li", {}, `${view.me?.name ?? "Você"} (anfitrião)`, h(`span.link.${view.relay ? "direct" : "off"}`, {}, view.relay ? "Ligado" : "Desligado")),
       view.people.map((p) => h("li", {}, p.name + (p.out ? " (de fora)" : ""), h(`span.link.${p.link.path}`, {}, linkText(p.link) + (p.link.path === "relay" && p.link.trying ? " · tentando direta" : "")))),
       !view.people.length && h("li", {}, h("p", {}, "Ninguém entrou ainda.")))),
     h("section.stack", {}, h("h2", {}, "Cartelas por jogador"),
       h("div.segment", {}, per.map((n) => h("button", { "aria-pressed": String(view.per_player === n), onclick: () => send("cards_per_player", { n }) }, String(n))))),
     voicePicker(),
-    h("form.stack", {
-      onsubmit(e) {
-        e.preventDefault();
-        server.blur();
-        const typed = server.value.trim().replace(/\/+$/, "");
-        if (!native && (!URL.canParse(typed) || new URL(typed).origin !== location.origin)) return toast(`Aqui o endereço precisa começar com ${location.origin}`, false);
-        keep({ server: typed });
-        session.use(address());
-        draw();
-      },
-    }, h("label.field", {}, "Endereço do orquestrador", server), h("button", {}, "Salvar endereço")),
   ];
 }
 
