@@ -1,24 +1,26 @@
 import GoogleCast
 
-/// Conexão com o Chromecast. Com um código de registro (`CAST_APP` em build.sh) a TV abre a nossa página
-/// `/tv` e recebe cada mudança direto daqui; sem ele, usa o receiver padrão, que só mostra imagens.
+/// Conexão com o Chromecast. A TV abre a nossa página `/tv` e recebe cada mudança direto daqui.
 final class Caster: NSObject, GCKSessionManagerListener, GCKGenericChannelDelegate {
     static let shared = Caster()
-    static let page = Bundle.main.object(forInfoDictionaryKey: "CastReceiver") as? String
+    /// O registro no Google, que aponta para `https://bingo.net.aac.gd/tv`. Também está em `NSBonjourServices`.
+    private static let page = "114CC632"
     private let channel = GCKGenericChannel(namespace: "urn:x-cast:app.bingo")
     /// Estado ("none", "busy" ou "on") e nome da TV.
-    var changed: ((String, String) -> Void)?
+    private(set) var now = ["state": "none", "name": ""] { didSet { changed?(now) } }
+    var changed: (([String: String]) -> Void)?
 
     static func start() {
-        let options = GCKCastOptions(discoveryCriteria: GCKDiscoveryCriteria(applicationID: page ?? kGCKDefaultMediaReceiverApplicationID))
+        let options = GCKCastOptions(discoveryCriteria: GCKDiscoveryCriteria(applicationID: page))
         // O volume da TV fica com o controle dela: a voz sai do iPhone.
         options.physicalVolumeButtonsWillControlDeviceVolume = false
         // Fora da tela o iOS congela o app e a ligação com a TV cai. A biblioteca a refaz na volta.
         options.suspendSessionsWhenBackgrounded = true
         // A busca começa em `pick`: sem isto ela espera um toque no botão do Google, que não usamos. Assim o
-        // iPhone só pede acesso à rede local a quem vai mostrar o jogo na TV.
+        // iPhone só pede acesso à rede local a quem vai mostrar o jogo na TV. Se o app fechou com a TV ligada, a
+        // busca começa já: a biblioteca só refaz a ligação se achar a TV logo depois de abrir.
         options.startDiscoveryAfterFirstTapOnCastButton = false
-        options.disableDiscoveryAutostart = true
+        options.disableDiscoveryAutostart = !UserDefaults.standard.bool(forKey: "tv")
         GCKCastContext.setSharedInstanceWith(options)
         GCKCastContext.sharedInstance().sessionManager.add(shared)
         shared.channel.delegate = shared
@@ -46,23 +48,17 @@ final class Caster: NSObject, GCKSessionManagerListener, GCKGenericChannelDelega
         if !channel.sendTextMessage(String(decoding: data, as: UTF8.self), error: nil) { print("TV: não enviou") }
     }
 
-    func show(_ url: URL) {
-        guard let client = GCKCastContext.sharedInstance().sessionManager.currentCastSession?.remoteMediaClient else { return }
-        let media = GCKMediaInformationBuilder(contentURL: url)
-        media.contentType = "image/jpeg"
-        media.streamType = .none
-        media.metadata = GCKMediaMetadata(metadataType: .photo)
-        client.loadMedia(media.build())
+    private func tell(_ state: String, _ session: GCKSession? = nil) {
+        if state != "busy" { UserDefaults.standard.set(state == "on", forKey: "tv") }
+        now = ["state": state, "name": session?.device.friendlyName ?? "TV"]
     }
-
-    private func tell(_ state: String, _ session: GCKSession? = nil) { changed?(state, session?.device.friendlyName ?? "TV") }
 
     func sessionManager(_: GCKSessionManager, willStart session: GCKCastSession) { tell("busy", session) }
     func sessionManager(_: GCKSessionManager, didStart session: GCKCastSession) { ready(session) }
     func sessionManager(_: GCKSessionManager, didResumeCastSession session: GCKCastSession) { ready(session) }
     /// A nossa página só está pronta quando o canal com ela abre.
     private func ready(_ session: GCKCastSession) {
-        if Self.page == nil { tell("on", session) } else if channel.isConnected { castChannelDidConnect(channel) } else { session.add(channel) }
+        if channel.isConnected { castChannelDidConnect(channel) } else { session.add(channel) }
     }
     func castChannelDidConnect(_: GCKGenericChannel) { tell("on", GCKCastContext.sharedInstance().sessionManager.currentCastSession) }
     func cast(_: GCKGenericChannel, didReceiveTextMessage _: String, withNamespace _: String) {}

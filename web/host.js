@@ -43,7 +43,12 @@ setInterval(() => session.server !== address() && (session.use(address()), draw(
 addEventListener("pointerdown", () => prefs.voice !== "off" && !native && unlock(), { once: true });
 if (native) {
   const heard = window.native;
-  window.native = (event) => { heard(event); if (event.cast) { cast = event.cast; draw(); toTv(true); } };
+  window.native = (event) => { heard(event); if (event.cast) onTv(event.cast); };
+}
+function onTv(now) {
+  cast = now;
+  // O aviso pode chegar antes de a sala abrir.
+  if (view) draw(), toTv(true);
 }
 let sent = "";
 function toTv(force) {
@@ -375,3 +380,5 @@ function print(cards) {
 }
 
 await session.start({ fn: "host", name: "Anfitrião" });
+// A TV pode já estar ligada: o app reabriu, ou o anfitrião voltou da página inicial.
+if (native) onTv(await native("casting"));

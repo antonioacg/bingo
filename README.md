@@ -16,12 +16,7 @@ Bingo de 75 e 90 bolas para jogar em família. O anfitrião usa o app no iPhone;
 ios/build.sh sim http://127.0.0.1:8787    # versão para o simulador
 ```
 
-A TV pode mostrar o jogo de dois jeitos:
-
-- Sem registro no Google: o iPhone desenha o painel e manda uma imagem a cada mudança ao receiver padrão do Cast.
-- Com registro: `CAST_APP=114CC632 ./build.sh ios ENDEREÇO` (o código é público e aponta para `https://bingo.net.aac.gd/tv`). O Chromecast abre essa página e o iPhone manda cada mudança direto a ela.
-
-A escolha é feita ao gerar o app. Com registro, a TV precisa alcançar o endereço da página e, enquanto o registro não for publicado no Google, estar cadastrada como aparelho de teste. A TV fica com a versão da página que abriu: depois de uma atualização, pare a transmissão e conecte de novo.
+O Chromecast abre a página `https://bingo.net.aac.gd/tv`, o endereço do nosso registro no Google (`114CC632`, um código público), e o iPhone manda cada mudança direto a ela, cerca de 2,4 KB. A TV precisa alcançar esse endereço e, enquanto o registro não for publicado no Google, estar cadastrada como aparelho de teste. A TV fica com a versão da página que abriu: depois de uma atualização, pare a transmissão e conecte de novo.
 
 ## O jogo
 
@@ -30,7 +25,7 @@ A escolha é feita ao gerar o app. Com registro, a TV precisa alcançar o endere
 - **Configurações:** mudam entre as partidas e até sair a primeira bola. O app lembra as últimas.
 - **Marcar sozinho e Bingo automático:** o anfitrião escolhe, e vale para todos os celulares. Cartelas de papel são sempre conferidas por ele.
 - **Voz:** letra, alfabeto fonético ou palavras brasileiras ("G de gato"), ou nenhuma, para o anfitrião cantar. Os áudios saem de `tools/voice.py`, com a voz "cadu" do Piper (CC0).
-- **Sair do app:** o iOS congela o Bingo em segundos. O sorteio para, os convidados reconectam na volta e a partida continua.
+- **Sair do app:** o iOS congela o Bingo em segundos. O sorteio para, os convidados reconectam na volta e a partida continua. Se o iOS fechar o app, ele reabre na mesma sala, por até 12 horas, e procura a TV que estava ligada.
 
 As cartelas do celular e as de papel usam a mesma numeração da sala. O formato do código diz de que sistema ele é, e um sistema não aceita as cartelas do outro:
 
@@ -52,7 +47,7 @@ No navegador não há Chromecast nem foto de cartela.
 
 ### Falta testar em aparelhos de verdade
 
-- A TV volta a acompanhar o jogo depois de sair do app e voltar, e o protetor de tela não aparece.
+- A TV volta a acompanhar o jogo depois de sair do app e voltar, ou de fechar e reabrir o app, e o protetor de tela não aparece.
 - QR Code da TV lido de longe.
 - Cartela impressa em papel, conferida pelo QR Code e pelo código digitado; foto de uma cartela qualquer.
 - Voz, tela bloqueada e a página instalada na tela de início.
@@ -64,10 +59,11 @@ A página da TV fica na rede interna e o registro no Google é de teste. Para um
 
 - Cadastrar esse Chromecast no console do Google, ou publicar o registro, o que libera todos os aparelhos.
 - Deixar `/tv` e os arquivos dela saírem da entrada sem passe: o Chromecast não tem como apresentar um.
-- Alternativa: escolher no próprio app entre a nossa página e o modo de imagens, que só precisa da rede da casa. O modo de imagens ainda não foi testado em uma TV.
 
 ### Ideias
 
+- **Jogar em casa sem o servidor público:** o iPhone do anfitrião entrega a página, apresenta os aparelhos e repassa as mensagens no mesmo Wi-Fi; o servidor fica de reserva e para quem está longe. A TV é a exceção: o Google a faz abrir sempre o endereço registrado.
+- **Sortear com o app em segundo plano:** o iOS 26 deixa uma tarefa continuar, com um aviso visível, e pode encerrá-la quando quiser.
 - **Chromecast Audio e caixas de som:** a voz do sorteio, sem tela. É preciso marcar no console a opção para aparelhos só de áudio, e a página da TV, que hoje não fala, tocar os áudios de `voice/`. O Google recomenda não usar imagens neles.
 - **Android TV:** a mesma página deve abrir pelo Google Cast, mas a documentação não garante. Testar antes de pensar em um app próprio.
 - **Pacotes de extensão:** animação e som para certas bolas, como os dois patinhos do 22, ligados pelo anfitrião. Todos os aparelhos já recebem cada bola, então as regras não mudam. Falta reunir os apelidos brasileiros.

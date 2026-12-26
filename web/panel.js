@@ -1,4 +1,4 @@
-// O painel da TV. Serve à página do receiver e à imagem que o iPhone gera.
+// O painel da TV.
 import { pass } from "./engine.js";
 import { LETTERS, ball, colorOf, h, headline, qr, spaced, tally } from "./ui.js";
 
