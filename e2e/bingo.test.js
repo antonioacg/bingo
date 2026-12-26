@@ -826,7 +826,7 @@ test("as configurações mudam entre as partidas e até sair a primeira bola", {
   assert.deepEqual((await host.evaluate(() => window.played)).filter((n) => n.startsWith("start")), ["start.mp3"]);
   // Saiu bola: as configurações somem.
   for (const n of card) await mark(host, n);
-  assert.equal(await host.getByText("Prêmios", { exact: true }).count(), 0);
+  await host.getByText("Prêmios", { exact: true }).waitFor({ state: "detached" });
   // Saiu o último prêmio: o botão principal leva à próxima, onde tudo pode mudar de novo.
   await press(bia.getByLabel("Marcar sozinho"));
   await press(button(bia, "Bingo!"));
