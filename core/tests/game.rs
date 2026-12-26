@@ -8,7 +8,7 @@ const KEY: [u8; 32] = [7; 32];
 
 fn game(mode: Mode, drawn: &[u8]) -> Game {
     let mut s = None;
-    apply(&mut s, &Kind::New { game: 1, mode, prizes: mode.prizes(), auto: false, interval: 5, globe: true }).unwrap();
+    apply(&mut s, &Kind::New { game: 1, mode, prizes: mode.prizes(), auto: false, interval: 5, globe: true, diagonal: true }).unwrap();
     for n in drawn {
         apply(&mut s, &Kind::Ball { n: *n }).unwrap();
     }
@@ -97,13 +97,13 @@ fn premios_de_75() {
     let diag: Vec<u8> = (0..5).map(|i| g[i][i]).filter(|n| *n != 0).collect();
     let row: Vec<u8> = g[2].iter().copied().filter(|n| *n != 0).collect();
     for (line, n) in [(&col, 5), (&diag, 4), (&row, 4)] {
-        assert_eq!(completed_at(Mode::B75, Prize::Line, &g, line), Some(n));
-        assert_eq!(completed_at(Mode::B75, Prize::Line, &g, &line[1..]), None);
-        assert_eq!(missing(Mode::B75, Prize::Line, &g, &line[1..]), vec![line[0]]);
+        assert_eq!(completed_at(Mode::B75, true, Prize::Line, &g, line), Some(n));
+        assert_eq!(completed_at(Mode::B75, true, Prize::Line, &g, &line[1..]), None);
+        assert_eq!(missing(Mode::B75, true, Prize::Line, &g, &line[1..]), vec![line[0]]);
     }
     let all: Vec<u8> = g.concat().into_iter().filter(|n| *n != 0).collect();
-    assert_eq!(completed_at(Mode::B75, Prize::Full, &g, &all), Some(24));
-    assert_eq!(missing(Mode::B75, Prize::Full, &g, &all[3..]).len(), 3);
+    assert_eq!(completed_at(Mode::B75, true, Prize::Full, &g, &all), Some(24));
+    assert_eq!(missing(Mode::B75, true, Prize::Full, &g, &all[3..]).len(), 3);
 }
 
 #[test]
@@ -111,11 +111,11 @@ fn premios_de_90_contam_so_linhas_horizontais() {
     let g = card(&KEY, Mode::B90, 1).grid;
     let rows: Vec<Vec<u8>> = g.iter().map(|r| r.iter().copied().filter(|n| *n != 0).collect()).collect();
     let col: Vec<u8> = g.iter().map(|r| r[4]).filter(|n| *n != 0).collect();
-    assert_eq!(completed_at(Mode::B90, Prize::Line, &g, &col), None);
-    assert_eq!(completed_at(Mode::B90, Prize::Line, &g, &rows[1]), Some(5));
-    assert_eq!(completed_at(Mode::B90, Prize::TwoLines, &g, &rows[1]), None);
-    assert_eq!(completed_at(Mode::B90, Prize::TwoLines, &g, &rows[1..].concat()), Some(10));
-    assert_eq!(completed_at(Mode::B90, Prize::Full, &g, &rows.concat()), Some(15));
+    assert_eq!(completed_at(Mode::B90, true, Prize::Line, &g, &col), None);
+    assert_eq!(completed_at(Mode::B90, true, Prize::Line, &g, &rows[1]), Some(5));
+    assert_eq!(completed_at(Mode::B90, true, Prize::TwoLines, &g, &rows[1]), None);
+    assert_eq!(completed_at(Mode::B90, true, Prize::TwoLines, &g, &rows[1..].concat()), Some(10));
+    assert_eq!(completed_at(Mode::B90, true, Prize::Full, &g, &rows.concat()), Some(15));
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn qr_do_link_cabe_com_folga() {
 
 #[test]
 fn globo_ou_sorteio_do_app_vale_a_partida_inteira() {
-    let new = |globe| Kind::New { game: 1, mode: Mode::B75, prizes: Mode::B75.prizes(), auto: true, interval: 5, globe };
+    let new = |globe| Kind::New { game: 1, mode: Mode::B75, prizes: Mode::B75.prizes(), auto: true, interval: 5, globe, diagonal: true };
     let mut s = None;
     apply(&mut s, &new(true)).unwrap();
     assert!(!s.as_ref().unwrap().auto);
@@ -197,4 +197,23 @@ fn globo_ou_sorteio_do_app_vale_a_partida_inteira() {
     apply(&mut s, &Kind::Ball { n: 10 }).unwrap();
     assert!(apply(&mut s, &Kind::Undo { n: 10 }).is_err());
     assert_eq!(s.unwrap().drawn, [10]);
+}
+
+#[test]
+fn diagonal_so_vale_se_combinado() {
+    let g = card(&[7; 32], Mode::B75, 1).grid;
+    let diagonal: Vec<u8> = (0..5).map(|i| g[i][i]).filter(|n| *n != 0).collect();
+    assert_eq!(completed_at(Mode::B75, true, Prize::Line, &g, &diagonal), Some(4));
+    assert_eq!(completed_at(Mode::B75, false, Prize::Line, &g, &diagonal), None);
+    assert!(!missing(Mode::B75, false, Prize::Line, &g, &diagonal).is_empty());
+    // Linha e coluna valem sempre.
+    let column: Vec<u8> = g.iter().map(|r| r[0]).collect();
+    assert_eq!(completed_at(Mode::B75, false, Prize::Line, &g, &g[0]), Some(5));
+    assert_eq!(completed_at(Mode::B75, false, Prize::Line, &g, &column), Some(5));
+    // Partida guardada antes de existir a opção: a diagonal valia.
+    let old = serde_json::json!({"k": "new", "game": 1, "mode": "75", "prizes": ["line"], "auto": false, "interval": 5});
+    let mut s = None;
+    apply(&mut s, &serde_json::from_value(old).unwrap()).unwrap();
+    diagonal.iter().for_each(|n| apply(&mut s, &Kind::Ball { n: *n }).unwrap());
+    assert!(s.unwrap().verify("Bia", "x", &g).ok);
 }

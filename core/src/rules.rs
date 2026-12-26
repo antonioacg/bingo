@@ -35,13 +35,15 @@ pub enum Prize {
 /// Linhas da cartela; 0 é casa vazia (90) ou o centro livre (75).
 pub type Grid = Vec<Vec<u8>>;
 
-/// Conjuntos de números que valem como linha. Em 75 contam também colunas e diagonais.
-fn lines(mode: Mode, g: &Grid) -> Vec<Vec<u8>> {
+/// Conjuntos de números que valem como linha. Em 75 contam também as colunas e, se combinado, as diagonais.
+fn lines(mode: Mode, diagonal: bool, g: &Grid) -> Vec<Vec<u8>> {
     let mut all: Vec<Vec<u8>> = g.clone();
     if mode == Mode::B75 {
         all.extend((0..5).map(|c| g.iter().map(|r| r[c]).collect()));
-        all.push((0..5).map(|i| g[i][i]).collect());
-        all.push((0..5).map(|i| g[i][4 - i]).collect());
+        if diagonal {
+            all.push((0..5).map(|i| g[i][i]).collect());
+            all.push((0..5).map(|i| g[i][4 - i]).collect());
+        }
     }
     for l in &mut all {
         l.retain(|n| *n != 0);
@@ -59,8 +61,8 @@ fn done_at(nums: &[u8], drawn: &[u8]) -> Option<usize> {
 }
 
 /// Com quantas bolas a cartela fez jus ao prêmio, ou `None`.
-pub fn completed_at(mode: Mode, prize: Prize, g: &Grid, drawn: &[u8]) -> Option<usize> {
-    let mut at: Vec<usize> = lines(mode, g).iter().filter_map(|l| done_at(l, drawn)).collect();
+pub fn completed_at(mode: Mode, diagonal: bool, prize: Prize, g: &Grid, drawn: &[u8]) -> Option<usize> {
+    let mut at: Vec<usize> = lines(mode, diagonal, g).iter().filter_map(|l| done_at(l, drawn)).collect();
     at.sort();
     match prize {
         Prize::Line => at.first().copied(),
@@ -70,12 +72,12 @@ pub fn completed_at(mode: Mode, prize: Prize, g: &Grid, drawn: &[u8]) -> Option<
 }
 
 /// Números que ainda faltam para o prêmio, pelo caminho mais curto.
-pub fn missing(mode: Mode, prize: Prize, g: &Grid, drawn: &[u8]) -> Vec<u8> {
+pub fn missing(mode: Mode, diagonal: bool, prize: Prize, g: &Grid, drawn: &[u8]) -> Vec<u8> {
     let need = |l: &Vec<u8>| l.iter().copied().filter(|n| *n != 0 && !drawn.contains(n)).collect::<Vec<u8>>();
     if prize == Prize::Full {
         return need(&g.concat());
     }
-    let mut each: Vec<Vec<u8>> = lines(mode, g).iter().map(need).collect();
+    let mut each: Vec<Vec<u8>> = lines(mode, diagonal, g).iter().map(need).collect();
     each.sort_by_key(|l| l.len());
     let mut out = each.into_iter().take(if prize == Prize::Line { 1 } else { 2 }).flatten().collect::<Vec<_>>();
     out.sort();
@@ -121,6 +123,14 @@ pub struct Game {
     /// alternar escolheria o número que quisesse no meio do sorteio do app.
     #[serde(default)]
     pub globe: bool,
+    /// Nas 75 bolas, a diagonal também vale como linha.
+    #[serde(default = "yes")]
+    pub diagonal: bool,
+}
+
+/// Quem não diz nada sobre a diagonal é de antes de ela ser opcional.
+pub(crate) fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -134,6 +144,8 @@ pub enum Kind {
         interval: u16,
         #[serde(default)]
         globe: bool,
+        #[serde(default = "yes")]
+        diagonal: bool,
     },
     Ball { n: u8 },
     /// Desfaz a última bola: só no globo de verdade, onde dá para tocar no número errado.
@@ -161,8 +173,8 @@ impl Game {
                 continue;
             }
             check.prize = Some(prize);
-            check.missing = missing(self.mode, prize, g, &self.drawn);
-            check.ok = completed_at(self.mode, prize, g, &self.drawn).is_some();
+            check.missing = missing(self.mode, self.diagonal, prize, g, &self.drawn);
+            check.ok = completed_at(self.mode, self.diagonal, prize, g, &self.drawn).is_some();
             if check.ok {
                 break;
             }
@@ -173,7 +185,7 @@ impl Game {
 
 /// Aplica um evento. Erro significa que o evento não faz sentido neste estado.
 pub fn apply(state: &mut Option<Game>, kind: &Kind) -> Result<(), &'static str> {
-    if let Kind::New { game, mode, prizes, auto, interval, globe } = kind {
+    if let Kind::New { game, mode, prizes, auto, interval, globe, diagonal } = kind {
         *state = Some(Game {
             id: *game,
             mode: *mode,
@@ -185,6 +197,7 @@ pub fn apply(state: &mut Option<Game>, kind: &Kind) -> Result<(), &'static str> 
             over: false,
             check: None,
             globe: *globe,
+            diagonal: *diagonal,
         });
         return Ok(());
     }

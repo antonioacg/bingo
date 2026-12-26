@@ -80,6 +80,9 @@ export function invitePanel(url, number, native) {
       !native && h("button", { onclick: copy }, "Copiar link")));
 }
 
+/** O que conta como linha nas 75 bolas. */
+const anyLine = (diagonal) => (diagonal ? "Linha, coluna ou diagonal" : "Linha ou coluna");
+
 /** O que está em disputa, ou quem acabou de ganhar. */
 export function headline(game) {
   if (!game) return "Aguardando o anfitrião começar";
@@ -93,7 +96,7 @@ export function headline(game) {
   if (game.over) return "Fim da partida";
   if (game.paused) return "Sorteio pausado";
   const open = game.prizes.find((p) => !p.winners.length);
-  return open ? `Valendo: ${PRIZES[open.prize]}` : "Todos os prêmios já saíram";
+  return open ? `Valendo: ${open.prize === "line" && game.mode === "75" ? anyLine(game.diagonal) : PRIZES[open.prize]}` : "Todos os prêmios já saíram";
 }
 
 export const PATHS = { direct: "Direta", relay: "Relay", off: "Sem conexão" };

@@ -10,7 +10,7 @@ import { home, native, opener, store } from "./native.js";
 const UNKNOWN = 255;
 const app = $("#app"), tabs = $("#tabs");
 let tab = "game", view, session, cast = { state: "none" };
-const defaults = { server: home, mode: "75", prizes: null, auto: false, globe: false, interval: 8, voice: "letter" };
+const defaults = { server: home, mode: "75", prizes75: null, prizes90: null, auto: false, globe: false, diagonal: true, interval: 8, voice: "letter" };
 const prefs = { ...defaults, ...JSON.parse((await store.get("prefs")) ?? "{}") };
 // No navegador o orquestrador é sempre o que entregou a página; só o passe pode vir junto.
 if (!native && new URL(prefs.server).origin !== location.origin) prefs.server = location.origin;
@@ -116,6 +116,9 @@ function mineTab() {
   ];
 }
 
+/** Muda o sorteio no meio da partida e guarda para a próxima. */
+const automatic = (auto, interval) => { keep({ auto, interval }); send("auto", { on: auto, interval }); };
+
 function gameTab() {
   const g = view.game;
   if (!live()) return setup(g);
@@ -127,8 +130,8 @@ function gameTab() {
       h("button", { onclick: () => { tab = "cards"; draw(); } }, "Conferir cartela")),
     g.check?.ok && h("p", {}, "Mais alguém fechou nesta bola? Confira antes de continuar: o prêmio é dividido."),
     !g.globe && !waiting && h("div.stack", {},
-      h("label.check", {}, h("input", { type: "checkbox", checked: g.auto, onchange: (e) => { e.target.blur(); send("auto", { on: e.target.checked, interval: g.interval }); } }), `Sorteio automático, a cada ${g.interval} s`),
-      g.auto && interval(g.interval, (interval) => send("auto", { on: true, interval }))),
+      h("label.check", {}, h("input", { type: "checkbox", checked: g.auto, onchange: (e) => { e.target.blur(); automatic(e.target.checked, g.interval); } }), `Sorteio automático, a cada ${g.interval} s`),
+      g.auto && interval(g.interval, (interval) => automatic(true, interval))),
     (g.globe || !waiting) && h("div.stack", {}, g.globe && h("p", {}, "Toque no número que saiu no globo."),
       board(g, g.globe ? (n, on) => h(`button${on ? ".on" : ""}`, { disabled: on || g.paused, onclick: () => send("mark", { n }) }, String(n)) : undefined)),
     ...(waiting ? [h("p", {}, "Ainda dá para mudar tudo, até sair a primeira bola."), ...settings()] : []),
@@ -147,7 +150,7 @@ function interval(value, change) {
   }));
 }
 
-const start = () => send("new_game", { mode: prefs.mode, prizes: prefs.prizes, auto: prefs.auto, interval: prefs.interval, globe: prefs.globe });
+const start = () => send("new_game", { mode: prefs.mode, prizes: prefs[`prizes${prefs.mode}`], auto: prefs.auto, interval: prefs.interval, globe: prefs.globe, diagonal: prefs.diagonal });
 
 /** O fim de uma partida e o começo da próxima. */
 function setup(over) {
@@ -163,7 +166,9 @@ function setup(over) {
 /** O que vale na partida: a próxima, ou a que já começou mas ainda não tem bola. */
 function settings() {
   const all = prefs.mode === "75" ? ["line", "full"] : ["line", "two_lines", "full"];
-  const chosen = all.filter((p) => !prefs.prizes || prefs.prizes.includes(p));
+  // Cada tipo de bingo lembra os seus prêmios.
+  const key = `prizes${prefs.mode}`;
+  const chosen = all.filter((p) => !prefs[key] || prefs[key].includes(p));
   const set = (change) => {
     document.activeElement?.blur();
     keep(change);
@@ -173,13 +178,16 @@ function settings() {
     draw();
   };
   return [
-    h("div.segment", {}, ["75", "90"].map((m) => h("button", { "aria-pressed": String(prefs.mode === m), onclick: () => prefs.mode === m || set({ mode: m, prizes: null }) }, `${m} bolas`))),
+    h("div.segment", {}, ["75", "90"].map((m) => h("button", { "aria-pressed": String(prefs.mode === m), onclick: () => prefs.mode === m || set({ mode: m }) }, `${m} bolas`))),
     h("div", {}, h("h2", {}, "Prêmios"), all.map((p) => h("label.check", {}, h("input", {
       type: "checkbox", checked: chosen.includes(p),
       // Sempre sobra ao menos um prêmio.
       disabled: chosen.length === 1 && chosen[0] === p,
-      onchange: (e) => set({ prizes: all.filter((x) => (x === p ? e.target.checked : chosen.includes(x))) }),
-    }), p === "line" && prefs.mode === "75" ? "Linha, coluna ou diagonal" : PRIZES[p]))),
+      onchange: (e) => set({ [key]: all.filter((x) => (x === p ? e.target.checked : chosen.includes(x))) }),
+    }), p === "line" && prefs.mode === "75" ? "Linha ou coluna" : PRIZES[p])),
+      prefs.mode === "75" && chosen.includes("line") && h("label.check", {}, h("input", {
+        type: "checkbox", checked: prefs.diagonal, onchange: (e) => set({ diagonal: e.target.checked }),
+      }), "A diagonal também vale")),
     h("div.stack", {},
       h("h2", {}, "Sorteio"),
       h("div.segment", {}, [[false, "O app sorteia"], [true, "Globo de verdade"]].map(([globe, name]) =>

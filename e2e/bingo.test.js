@@ -803,21 +803,26 @@ test("escanear o QR Code da TV entra na sala, também com passe", { timeout: 60_
 });
 
 test("as configurações mudam entre as partidas e até sair a primeira bola", { timeout: 60_000 }, async () => {
-  const { server, host, bia, caio, all } = await party({ rtc: false });
+  const { server, host, bia, caio, tv, all } = await party({ rtc: false });
   await press(button(host, "Jogo"));
   await press(button(host, "Começar"));
   await Promise.all([bia, caio].map((p) => p.getByText("Valendo: Linha").waitFor()));
   const card = await column(bia, 0);
   // Já começou, mas sem bola: vale só a cartela cheia, com as mesmas cartelas e sem novo anúncio.
-  await press(host.getByLabel("Linha, coluna ou diagonal"));
+  await press(host.getByLabel("Linha ou coluna"));
   await Promise.all([bia, caio].map((p) => p.getByText("Valendo: Cartela cheia").waitFor()));
   assert.equal(await host.getByLabel("Cartela cheia").isDisabled(), true);
   assert.deepEqual(await column(bia, 0), card);
   await host.screenshot({ path: `${shots}/ate-a-primeira-bola.png`, fullPage: true });
-  await press(host.getByLabel("Linha, coluna ou diagonal"));
+  await press(host.getByLabel("Linha ou coluna"));
   await press(host.getByLabel("Cartela cheia"));
   await press(button(host, "Globo de verdade"));
-  await bia.getByText("Valendo: Linha").waitFor();
+  await bia.getByText("Valendo: Linha, coluna ou diagonal").waitFor();
+  // Todos veem se a diagonal vale, também na TV.
+  await press(host.getByLabel("A diagonal também vale"));
+  await Promise.all([bia, tv].map((p) => p.getByText("Valendo: Linha ou coluna").waitFor()));
+  await host.screenshot({ path: `${shots}/diagonal.png` });
+  await tv.screenshot({ path: `${shots}/tv-diagonal.png` });
   assert.deepEqual((await host.evaluate(() => window.played)).filter((n) => n.startsWith("start")), ["start.mp3"]);
   // Saiu bola: as configurações somem.
   for (const n of card) await mark(host, n);
@@ -833,6 +838,22 @@ test("as configurações mudam entre as partidas e até sair a primeira bola", {
   await bia.locator(".card.m90").waitFor();
   await press(button(host, "75 bolas"));
   await bia.locator(".card.m75").waitFor();
+  // Ir e voltar, mudar no meio do jogo ou fechar a página: as últimas escolhas ficam.
+  const kept = async () => {
+    await host.getByLabel("Linha ou coluna").waitFor();
+    return Promise.all(["Linha ou coluna", "A diagonal também vale", "Cartela cheia"].map((n) => host.getByLabel(n).isChecked()));
+  };
+  assert.deepEqual(await kept(), [true, false, false]);
+  await press(button(host, "O app sorteia"));
+  await press(button(host, "Sortear bola"));
+  await press(host.getByLabel("Sorteio automático"));
+  await button(host, "Pausar").waitFor();
+  await press(button(host, "Encerrar partida"));
+  await press(button(host, "Encerrar"));
+  await host.reload();
+  assert.deepEqual(await kept(), [true, false, false]);
+  assert.equal(await host.getByLabel("Automático", { exact: true }).isChecked(), true);
+  assert.equal(await button(host, "O app sorteia").getAttribute("aria-pressed"), "true");
   assert.deepEqual(all.flatMap((p) => p.errors), []);
   await server.stop();
 });
