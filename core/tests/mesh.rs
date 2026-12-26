@@ -691,3 +691,34 @@ fn sorteio_do_app_nao_aceita_bola_escolhida() {
     assert_eq!(n.view("Bia")["game"]["drawn"], json!([]));
     assert_eq!(n.view("Bia")["game"]["globe"], true);
 }
+
+#[test]
+fn configuracoes_mudam_ate_a_primeira_bola() {
+    let mut n = party(41);
+    n.cmd("Bia", json!({"op": "sit_out", "on": true}));
+    n.run(500);
+    let (id, cards) = (n.view("host")["game"]["id"].clone(), n.view("Caio")["cards"].clone());
+    // Outros prêmios, na mesma partida: ninguém perde a cartela nem a vez de ficar de fora.
+    n.cmd("host", json!({"op": "new_game", "mode": "75", "prizes": ["full"], "auto": true, "interval": 60}));
+    n.cmd("host", json!({"op": "pause", "on": true}));
+    n.cmd("host", json!({"op": "new_game", "mode": "75", "prizes": ["line"], "auto": true, "interval": 3}));
+    n.run(5_000);
+    let v = n.view("Caio");
+    assert_eq!(v["game"]["id"], id);
+    assert_eq!(v["game"]["prizes"][0]["prize"], "line");
+    assert_eq!(v["game"]["prizes"].as_array().unwrap().len(), 1);
+    assert_eq!(v["game"]["drawn"], json!([]), "pausado, não sorteia");
+    assert_eq!(v["cards"], cards);
+    assert_eq!(n.view("Bia")["out"], true);
+    // Trocar o tipo de bingo troca as cartelas.
+    n.cmd("host", json!({"op": "new_game", "mode": "90", "auto": false, "interval": 5}));
+    n.run(500);
+    assert_eq!(n.view("Caio")["cards"][0]["mode"], "90");
+    assert!(n.same("Caio"));
+    // Depois da primeira bola, configurar é começar outra.
+    n.balls(1);
+    n.cmd("host", json!({"op": "new_game", "mode": "90", "auto": false, "interval": 5}));
+    n.run(500);
+    assert_eq!(n.view("Caio")["game"]["id"], id.as_u64().unwrap() + 1);
+    assert_eq!(n.view("Bia")["out"], false);
+}

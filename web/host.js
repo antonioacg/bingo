@@ -1,5 +1,5 @@
 // Tela do anfitrião. Roda dentro do app do iPhone e também no navegador, aberta pela página inicial.
-import { Session, expiry, load, roomLink } from "./engine.js";
+import { Session, call, expiry, load, roomLink } from "./engine.js";
 import { $, LETTERS, PRIZES, back, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
 import { player } from "./card.js";
 import { board } from "./panel.js";
@@ -28,7 +28,8 @@ session = new Session({
   server: address(), key: "room", store, open: opener(address),
   on: {
     view(v) { view = v; redraw(); toTv(); },
-    event(e) { announce(e, e.mode ?? view.game.mode, prefs.voice); },
+    // Mudar as configurações antes da primeira bola refaz a mesma partida: já foi anunciada.
+    event(e) { if (e.k !== "new" || e.game !== view?.game?.id) announce(e, e.mode ?? view.game.mode, prefs.voice); },
     notice: toast,
     scanned: ({ grid, unread }) => grid ? edit(grid, unread) : toast("Não achei a cartela. Enquadre só ela, de cima, com boa luz.", false),
     looked: result,
@@ -72,6 +73,8 @@ function draw() {
 }
 
 const live = () => view.game && !view.game.over;
+/** Todos os prêmios já saíram. */
+const done = (g) => g.prizes.every((p) => p.winners.length);
 let shown = 0;
 
 /** A última bola e as anteriores. */
@@ -83,7 +86,8 @@ function now(g) {
     last.length > 0 && h("div.stack", {}, h("div.last", {}, last.slice(1, 5).map((n) => ball(g.mode, n))), h("p", {}, tally(g))));
 }
 /** O botão que faz o jogo andar. Com o globo de verdade, só serve para continuar depois de uma conferência. */
-const next = (g) => g.paused ? h("button.go", { onclick: () => send("pause", { on: false }) }, "Continuar")
+const next = (g) => done(g) ? h("button.go", { onclick: () => { send("end"); tab = "game"; draw(); scrollTo(0, 0); } }, "Próxima partida")
+  : g.paused ? h("button.go", { onclick: () => send("pause", { on: false }) }, "Continuar")
   : g.auto ? h("button.go", { onclick: () => send("pause", { on: true }) }, "Pausar")
     : !g.globe && h("button.go", { onclick: () => send("draw") }, "Sortear bola");
 
@@ -115,20 +119,22 @@ function mineTab() {
 function gameTab() {
   const g = view.game;
   if (!live()) return setup(g);
+  const waiting = !g.drawn.length;
   return [
     h("h1", {}, headline(g)),
     now(g),
     h("div.row", {}, next(g),
       h("button", { onclick: () => { tab = "cards"; draw(); } }, "Conferir cartela")),
     g.check?.ok && h("p", {}, "Mais alguém fechou nesta bola? Confira antes de continuar: o prêmio é dividido."),
-    !g.globe && h("div.stack", {},
+    !g.globe && !waiting && h("div.stack", {},
       h("label.check", {}, h("input", { type: "checkbox", checked: g.auto, onchange: (e) => { e.target.blur(); send("auto", { on: e.target.checked, interval: g.interval }); } }), `Sorteio automático, a cada ${g.interval} s`),
       g.auto && interval(g.interval, (interval) => send("auto", { on: true, interval }))),
-    h("div.stack", {}, g.globe && h("p", {}, "Toque no número que saiu no globo."),
+    (g.globe || !waiting) && h("div.stack", {}, g.globe && h("p", {}, "Toque no número que saiu no globo."),
       board(g, g.globe ? (n, on) => h(`button${on ? ".on" : ""}`, { disabled: on || g.paused, onclick: () => send("mark", { n }) }, String(n)) : undefined)),
+    ...(waiting ? [h("p", {}, "Ainda dá para mudar tudo, até sair a primeira bola."), ...settings()] : []),
     h("div.row", {},
       g.globe && h("button", { disabled: !g.drawn.length, onclick: () => ask("Desfazer a última bola?", "Desfazer", () => send("undo")) }, "Desfazer bola"),
-      h("button", { onclick: () => ask("Encerrar esta partida?", "Encerrar", () => send("end")) }, "Encerrar partida")),
+      !done(g) && h("button", { onclick: () => ask("Encerrar esta partida?", "Encerrar", () => send("end")) }, "Encerrar partida")),
   ];
 }
 
@@ -141,32 +147,48 @@ function interval(value, change) {
   }));
 }
 
+const start = () => send("new_game", { mode: prefs.mode, prizes: prefs.prizes, auto: prefs.auto, interval: prefs.interval, globe: prefs.globe });
+
+/** O fim de uma partida e o começo da próxima. */
 function setup(over) {
-  const all = prefs.mode === "75" ? ["line", "full"] : ["line", "two_lines", "full"];
-  const chosen = all.filter((p) => !prefs.prizes || prefs.prizes.includes(p));
-  const set = (change) => { document.activeElement?.blur(); keep(change); draw(); };
   const winners = over?.prizes.flatMap((p) => p.winners.map((w) => h("li", {}, PRIZES[p.prize], h("b", {}, w.name))));
   return [
     h("h1", {}, over ? "Fim da partida" : "Nova partida"),
     winners?.length > 0 && h("ul.people", {}, winners),
-    h("div.segment", {}, ["75", "90"].map((m) => h("button", { "aria-pressed": String(prefs.mode === m), onclick: () => set({ mode: m, prizes: null }) }, `${m} bolas`))),
+    ...settings(),
+    h("button.go", { onclick: () => { shown = 0; start(); } }, "Começar"),
+  ];
+}
+
+/** O que vale na partida: a próxima, ou a que já começou mas ainda não tem bola. */
+function settings() {
+  const all = prefs.mode === "75" ? ["line", "full"] : ["line", "two_lines", "full"];
+  const chosen = all.filter((p) => !prefs.prizes || prefs.prizes.includes(p));
+  const set = (change) => {
+    document.activeElement?.blur();
+    keep(change);
+    // A tela pode estar atrasada em relação ao jogo: pergunta ao motor.
+    view = call("view");
+    if (live() && !view.game.drawn.length) start();
+    draw();
+  };
+  return [
+    h("div.segment", {}, ["75", "90"].map((m) => h("button", { "aria-pressed": String(prefs.mode === m), onclick: () => prefs.mode === m || set({ mode: m, prizes: null }) }, `${m} bolas`))),
     h("div", {}, h("h2", {}, "Prêmios"), all.map((p) => h("label.check", {}, h("input", {
       type: "checkbox", checked: chosen.includes(p),
+      // Sempre sobra ao menos um prêmio.
+      disabled: chosen.length === 1 && chosen[0] === p,
       onchange: (e) => set({ prizes: all.filter((x) => (x === p ? e.target.checked : chosen.includes(x))) }),
-    }), PRIZES[p]))),
+    }), p === "line" && prefs.mode === "75" ? "Linha, coluna ou diagonal" : PRIZES[p]))),
     h("div.stack", {},
       h("h2", {}, "Sorteio"),
       h("div.segment", {}, [[false, "O app sorteia"], [true, "Globo de verdade"]].map(([globe, name]) =>
-        h("button", { "aria-pressed": String(prefs.globe === globe), onclick: () => set({ globe }) }, name))),
-      h("p", {}, prefs.globe ? "Você toca em cada número que sair do globo. Não dá para mudar depois de começar."
-        : "Ninguém escolhe os números, nem você. Não dá para mudar depois de começar."),
+        h("button", { "aria-pressed": String(prefs.globe === globe), onclick: () => prefs.globe === globe || set({ globe }) }, name))),
+      h("p", {}, prefs.globe ? "Você toca em cada número que sair do globo. Não dá para mudar depois da primeira bola."
+        : "Ninguém escolhe os números, nem você. Não dá para mudar depois da primeira bola."),
       !prefs.globe && h("label.check", {}, h("input", { type: "checkbox", checked: prefs.auto, onchange: (e) => set({ auto: e.target.checked }) }), "Automático"),
       !prefs.globe && prefs.auto && interval(prefs.interval, (interval) => set({ interval }))),
     voicePicker(),
-    h("button.go", {
-      disabled: !chosen.length,
-      onclick: () => { shown = 0; send("new_game", { mode: prefs.mode, prizes: chosen, auto: prefs.auto, interval: prefs.interval, globe: prefs.globe }); },
-    }, "Começar"),
   ];
 }
 
