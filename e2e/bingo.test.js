@@ -39,7 +39,16 @@ async function page(kind, url, { rtc = true, size = { width: 390, height: 844 } 
     WebSocket.prototype.send = function (d) { window.sent.push(d); return send.call(this, d); };
     window.pcs = [];
     if (!rtc) return void delete window.RTCPeerConnection;
-    window.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super(window.blocked ? { ...c, iceTransportPolicy: "relay" } : c); window.pcs.push(this); } };
+    window.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super(window.blocked ? { ...c, iceTransportPolicy: "relay" } : c); window.pcs.push(this);
+      // O que aconteceu e quando, para quando a conexão direta falhar.
+      const t0 = Date.now(), note = (what) => this.story.push(`${((Date.now() - t0) / 1000).toFixed(1)} ${what}`);
+      this.story = [];
+      for (const [event, state] of [["connectionstatechange", "connectionState"], ["iceconnectionstatechange", "iceConnectionState"], ["icegatheringstatechange", "iceGatheringState"], ["signalingstatechange", "signalingState"]]) this.addEventListener(event, () => note(`${state} ${this[state]}`));
+      this.addEventListener("icecandidate", (e) => note(`local ${e.candidate?.candidate.split(" ").slice(2, 8).join(" ") ?? "fim"}`));
+      this.addEventListener("icecandidateerror", (e) => note(`erro ${e.errorCode} ${e.errorText}`));
+      const add = this.addIceCandidate, close = this.close;
+      this.addIceCandidate = (c) => (note(`remoto ${c.candidate.split(" ").slice(2, 8).join(" ")}`), add.call(this, c).catch((e) => { note(`recusou ${e}`); throw e; }));
+      this.close = () => (note("fechou"), close.call(this)); } };
   }, rtc);
   const p = await context.newPage();
   p.setDefaultTimeout(15_000);
@@ -138,7 +147,7 @@ test("migra para a direta, segue sem orquestrador e volta ao relay", { timeout: 
   await Promise.all(["Bia", "Caio", "TV"].map((n) => line(n).filter({ hasText: /^Direta/ }).waitFor({ timeout: 45_000 }))).catch(async (e) => {
     // Falha às vezes no WebKit do Linux, sem causa conhecida: conta o que cada lado tentou.
     for (const [name, p] of [["host", host], ["bia", bia]]) console.error(name, await p.evaluate(async () => JSON.stringify(await Promise.all(window.pcs.map(async (pc) => ({
-      state: [pc.connectionState, pc.iceConnectionState, pc.iceGatheringState, pc.signalingState],
+      story: pc.story,
       ice: [...(await pc.getStats()).values()].filter((s) => /candidate/.test(s.type)).map((s) => [s.type, s.candidateType ?? s.state, s.protocol]),
     }))))));
     throw e;
