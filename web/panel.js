@@ -37,8 +37,8 @@ export function panel(view, invite) {
     board(game),
     h("div.last", {}, last.slice(1, 6).map((n) => ball(game.mode, n))),
     h("div.side", {}, h("span", {}, tally(game)),
-      h("span", {}, number ? `Sala ${spaced(number)}` : people ? `${people} na sala` : ""),
-      h("span", {}, game.auto && !game.paused ? `Uma bola a cada ${game.interval} s` : "")),
-    // Quem chega no meio também entra.
+      h("span", {}, game.auto && !game.paused ? `Uma bola a cada ${game.interval} s` : ""),
+      h("span", {}, number ? `Sala ${spaced(number)}` : people ? `${people} na sala` : "")),
+    // Quem chega no meio também entra: o QR Code fica ao lado do número da sala.
     corner && h("div.join", {}, qr(invite)));
 }
