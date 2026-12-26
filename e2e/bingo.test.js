@@ -76,8 +76,9 @@ async function party({ rtc }) {
 const column = (p, c) => p.locator(`.card tbody td:nth-child(${c + 1}) button`).allTextContents().then((t) => t.filter(Boolean).map(Number));
 const mark = (host, n) => host.locator(".board").getByRole("button", { name: String(n), exact: true }).click();
 /** Começa com o globo de verdade: é nele que se tocam os números. */
-const globe = async (host) => {
+const globe = async (host, { alone = true } = {}) => {
   await press(button(host, "Globo de verdade"));
+  if (!alone) await press(host.getByLabel("Marcar sozinho"));
   await press(button(host, "Começar"));
 };
 const winner = "Linha: Bia!";
@@ -88,7 +89,7 @@ test("partida completa só pelo relay, com impressão e conferência", { timeout
   await tv.screenshot({ path: `${shots}/tv-convite.png` });
   await press(button(host, "Jogo"));
   await host.screenshot({ path: `${shots}/nova.png` });
-  await globe(host);
+  await globe(host, { alone: false });
 
   const nums = await column(bia, 0);
   for (const n of nums.slice(0, 4)) await mark(host, n);
@@ -99,7 +100,6 @@ test("partida completa só pelo relay, com impressão e conferência", { timeout
   await bia.getByText(`Ainda falta o ${nums[4]}`).waitFor();
   await mark(host, nums[4]);
   await bia.getByText("5 de 75 bolas").waitFor();
-  await press(bia.getByLabel("Marcar sozinho"));
   await press(button(bia, "Bingo!"));
   await Promise.all(all.map((p) => p.getByText(winner).first().waitFor()));
   await Promise.all([tv.screenshot({ path: `${shots}/tv-ganhou.png` }), bia.screenshot({ path: `${shots}/convidado.png` }), host.screenshot({ path: `${shots}/jogo.png`, fullPage: true })]);
@@ -178,7 +178,7 @@ test("recarregar a página devolve a cartela, as marcas e o jogo", { timeout: 60
   const { server, host, bia, tv, all } = await party({ rtc: false });
   await press(button(host, "Jogo"));
   await press(button(host, "90 bolas"));
-  await globe(host);
+  await globe(host, { alone: false });
   await bia.locator(".card.m90").waitFor();
   const cells = () => bia.locator(".card td button").allTextContents();
   const card = await cells();
@@ -649,9 +649,7 @@ test("o anfitrião joga com a própria cartela, e no sorteio do app ninguém esc
   await bia.getByText("5 de 75 bolas · globo de verdade").waitFor();
   assert.equal(await button(host, "Sortear bola").count(), 0);
   await press(button(host, "Minha cartela"));
-  await press(host.getByLabel("Marcar sozinho"));
   await host.locator(".bean").nth(5).waitFor();
-  await host.screenshot({ path: `${shots}/minha-cartela.png` });
   await press(button(host, "Bingo!"));
   await Promise.all(all.map((p) => p.getByText("Linha: Antônio!").first().waitFor()));
   await press(button(host, "Continuar"));
@@ -665,6 +663,19 @@ test("o anfitrião joga com a própria cartela, e no sorteio do app ninguém esc
   await press(button(host, "Sala"));
   // Nas conexões o anfitrião aparece uma vez, com o nome com que joga.
   assert.deepEqual(await host.locator(".people li").filter({ hasText: "Antônio" }).allTextContents(), ["Antônio (anfitrião)Ligado"]);
+  // A bola, o botão e a cartela cabem na tela de um iPhone de 6,1", descontados o relógio e a barra de baixo.
+  await press(button(host, "Jogo"));
+  await press(button(host, "Encerrar partida"));
+  await press(button(host, "Encerrar"));
+  await press(button(host, "O app sorteia"));
+  await press(button(host, "Começar"));
+  await press(button(host, "Sortear bola"));
+  await press(button(host, "Minha cartela"));
+  await host.getByText("1 de 75 bolas").waitFor();
+  await host.locator(".card").waitFor();
+  await host.screenshot({ path: `${shots}/minha-cartela.png` });
+  const tall = await host.evaluate(() => document.querySelector("main").offsetHeight);
+  assert.ok(tall <= 844 - 47 - 34, `${tall} px`);
   assert.deepEqual(all.flatMap((p) => p.errors), []);
   await server.stop();
 });
@@ -842,7 +853,6 @@ test("as configurações mudam entre as partidas e até sair a primeira bola", {
   for (const n of card) await mark(host, n);
   await host.getByText("Prêmios", { exact: true }).waitFor({ state: "detached" });
   // Saiu o último prêmio: o botão principal leva à próxima, onde tudo pode mudar de novo.
-  await press(bia.getByLabel("Marcar sozinho"));
   await press(button(bia, "Bingo!"));
   await host.getByText("Linha: Bia!").waitFor();
   await press(button(host, "Próxima partida"));
@@ -865,6 +875,25 @@ test("as configurações mudam entre as partidas e até sair a primeira bola", {
   assert.deepEqual(await kept(), [true, false, false]);
   assert.equal(await host.getByLabel("Automático", { exact: true }).isChecked(), true);
   assert.equal(await button(host, "O app sorteia").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(all.flatMap((p) => p.errors), []);
+  await server.stop();
+});
+
+test("com o bingo automático o app acha quem ganhou e avisa uma vez", { timeout: 60_000 }, async () => {
+  const { server, host, bia, all } = await party({ rtc: false });
+  await press(button(host, "Jogo"));
+  await press(host.getByLabel("Bingo automático"));
+  await globe(host);
+  await bia.getByText("0 de 75").waitFor({ state: "detached" });
+  const nums = await column(bia, 0);
+  for (const n of nums) await mark(host, n);
+  await Promise.all(all.map((p) => p.getByText(/^Linha: .*Bia/).first().waitFor()));
+  assert.equal(await button(bia, "Bingo!").count(), 0);
+  await bia.locator(".bean").nth(5).waitFor();
+  await bia.screenshot({ path: `${shots}/bingo-automatico.png` });
+  await host.waitForFunction(() => window.played.includes("won-line.mp3"));
+  const said = await host.evaluate(() => window.played);
+  assert.deepEqual(said.slice(-2), [`75-${nums[4]}.mp3`, "won-line.mp3"]);
   assert.deepEqual(all.flatMap((p) => p.errors), []);
   await server.stop();
 });

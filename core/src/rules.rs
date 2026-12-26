@@ -126,6 +126,12 @@ pub struct Game {
     /// Nas 75 bolas, a diagonal também vale como linha.
     #[serde(default = "yes")]
     pub diagonal: bool,
+    /// Os celulares marcam sozinhos o que já saiu.
+    #[serde(default)]
+    pub mark: bool,
+    /// O bingo sai sozinho para as cartelas dos celulares, sem ninguém pedir.
+    #[serde(default)]
+    pub call: bool,
 }
 
 /// Quem não diz nada sobre a diagonal é de antes de ela ser opcional.
@@ -146,6 +152,10 @@ pub enum Kind {
         globe: bool,
         #[serde(default = "yes")]
         diagonal: bool,
+        #[serde(default)]
+        mark: bool,
+        #[serde(default)]
+        call: bool,
     },
     Ball { n: u8 },
     /// Desfaz a última bola: só no globo de verdade, onde dá para tocar no número errado.
@@ -185,7 +195,7 @@ impl Game {
 
 /// Aplica um evento. Erro significa que o evento não faz sentido neste estado.
 pub fn apply(state: &mut Option<Game>, kind: &Kind) -> Result<(), &'static str> {
-    if let Kind::New { game, mode, prizes, auto, interval, globe, diagonal } = kind {
+    if let Kind::New { game, mode, prizes, auto, interval, globe, diagonal, mark, call } = kind {
         *state = Some(Game {
             id: *game,
             mode: *mode,
@@ -198,6 +208,8 @@ pub fn apply(state: &mut Option<Game>, kind: &Kind) -> Result<(), &'static str> 
             check: None,
             globe: *globe,
             diagonal: *diagonal,
+            mark: *mark,
+            call: *call,
         });
         return Ok(());
     }

@@ -1,5 +1,6 @@
 //! A mesh inteira em uma rede simulada: relay, conexões diretas, atraso, perda, repetição e quedas.
 use bingo_core::engine::{Engine, In, Out, Role};
+use bingo_core::rules::{Grid, Mode, Prize, completed_at};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -721,4 +722,41 @@ fn configuracoes_mudam_ate_a_primeira_bola() {
     n.run(500);
     assert_eq!(n.view("Caio")["game"]["id"], id.as_u64().unwrap() + 1);
     assert_eq!(n.view("Bia")["out"], false);
+}
+
+/// Com o bingo sozinho ganham todas as cartelas que fecharam primeiro, e só elas, sem ninguém pedir.
+#[test]
+fn bingo_sozinho_acha_todos_os_ganhadores() {
+    let mut ties = 0;
+    for seed in 60..72 {
+        let mut n = party(seed);
+        n.cmd("host", json!({"op": "cards_per_player", "n": 6}));
+        n.cmd("Caio", json!({"op": "sit_out", "on": true}));
+        n.cmd("host", json!({"op": "play", "name": "Ana"}));
+        n.run(300);
+        n.cmd("host", json!({"op": "new_game", "mode": "75", "auto": false, "interval": 5, "diagonal": false, "call": true}));
+        n.run(300);
+        let card = |v: &Value| (v["code"].as_str().unwrap().to_string(), serde_json::from_value::<Grid>(v["grid"].clone()).unwrap());
+        let bia = n.view("Bia")["cards"].as_array().unwrap().clone();
+        let ana = n.view("host")["me"]["cards"].as_array().unwrap().clone();
+        let cards: Vec<_> = bia.iter().chain(&ana).map(card).collect();
+        assert_eq!(cards.len(), 12);
+        while n.view("host")["game"]["prizes"][1]["winners"] == json!([]) {
+            n.cmd("host", json!({"op": "pause", "on": false}));
+            n.cmd("host", json!({"op": "draw"}));
+        }
+        n.run(300);
+        let game = n.view("tv")["game"].clone();
+        let drawn: Vec<u8> = serde_json::from_value(game["drawn"].clone()).unwrap();
+        for (i, prize) in [Prize::Line, Prize::Full].into_iter().enumerate() {
+            let at = |g: &Grid| completed_at(Mode::B75, false, prize, g, &drawn);
+            let first = cards.iter().filter_map(|(_, g)| at(g)).min().unwrap();
+            let mut right: Vec<_> = cards.iter().filter(|(_, g)| at(g) == Some(first)).map(|(c, _)| c.clone()).collect();
+            let mut won: Vec<_> = game["prizes"][i]["winners"].as_array().unwrap().iter().map(|w| w["code"].as_str().unwrap().to_string()).collect();
+            (right.sort(), won.sort());
+            assert_eq!(won, right);
+            ties += (won.len() > 1) as usize;
+        }
+    }
+    assert!(ties > 0, "nenhum empate para conferir");
 }

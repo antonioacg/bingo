@@ -8,7 +8,7 @@ const KEY: [u8; 32] = [7; 32];
 
 fn game(mode: Mode, drawn: &[u8]) -> Game {
     let mut s = None;
-    apply(&mut s, &Kind::New { game: 1, mode, prizes: mode.prizes(), auto: false, interval: 5, globe: true, diagonal: true }).unwrap();
+    apply(&mut s, &Kind::New { game: 1, mode, prizes: mode.prizes(), auto: false, interval: 5, globe: true, diagonal: true, mark: false, call: false }).unwrap();
     for n in drawn {
         apply(&mut s, &Kind::Ball { n: *n }).unwrap();
     }
@@ -187,7 +187,7 @@ fn qr_do_link_cabe_com_folga() {
 
 #[test]
 fn globo_ou_sorteio_do_app_vale_a_partida_inteira() {
-    let new = |globe| Kind::New { game: 1, mode: Mode::B75, prizes: Mode::B75.prizes(), auto: true, interval: 5, globe, diagonal: true };
+    let new = |globe| Kind::New { game: 1, mode: Mode::B75, prizes: Mode::B75.prizes(), auto: true, interval: 5, globe, diagonal: true, mark: false, call: false };
     let mut s = None;
     apply(&mut s, &new(true)).unwrap();
     assert!(!s.as_ref().unwrap().auto);

@@ -6,9 +6,9 @@ export const memory = {
   set: (k, v) => localStorage.setItem(`bingo/${k}`, JSON.stringify(v)),
 };
 
-/** Guarda as marcas da sala e desenha cartelas. `claim` pede o bingo; `redraw` atualiza a tela. */
+/** Guarda as marcas da sala e desenha cartelas. `claim` pede o bingo; `redraw` atualiza a tela.
+ * Marcar e pedir o bingo sozinho é o anfitrião quem decide, para todos. */
 export function player(room, claim, redraw) {
-  let auto = memory.get("auto", false);
   let marks = memory.get(`marks/${room}`, { game: 0, on: {} });
 
   function mark(code, n) {
@@ -20,7 +20,7 @@ export function player(room, claim, redraw) {
   }
 
   function card({ code, mode, grid }, game, claiming) {
-    const drawn = new Set(game?.drawn);
+    const drawn = new Set(game?.drawn), auto = game?.mark;
     if (game && marks.game !== game.id) marks = { game: game.id, on: {} };
     const mine = new Set(marks.on[code]);
     const cell = (n, r, c) => {
@@ -40,13 +40,8 @@ export function player(room, claim, redraw) {
         mode === "75" && h("thead", {}, h("tr", {}, [...LETTERS].map((l, i) => h("th", {}, h(`span.c${i}`, {}, l))))),
         h("tbody", {}, grid.map((row, r) => h("tr", {}, row.map((n, c) => cell(n, r, c)))))),
       h("footer", {}, h("span", {}, won?.length ? `Ganhou: ${won.join(", ")}` : code),
-        h("button", { disabled: !game || game.over || !drawn.size || claiming, onclick: () => claim(code) },
+        game?.call ? h("span", {}, "Bingo automático") : h("button", { disabled: !game || game.over || !drawn.size || claiming, onclick: () => claim(code) },
           claiming ? "Conferindo…" : "Bingo!")));
   }
-
-  const autoMark = () => h("label.check", {}, h("input", {
-    type: "checkbox", checked: auto,
-    onchange: (e) => { memory.set("auto", (auto = e.target.checked)); e.target.blur(); redraw(); },
-  }), "Marcar sozinho");
-  return { card, autoMark };
+  return { card };
 }

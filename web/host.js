@@ -10,7 +10,7 @@ import { home, native, opener, store } from "./native.js";
 const UNKNOWN = 255;
 const app = $("#app"), tabs = $("#tabs");
 let tab = "game", view, session, cast = { state: "none" };
-const defaults = { server: home, mode: "75", prizes75: null, prizes90: null, auto: false, globe: false, diagonal: true, interval: 8, voice: "letter" };
+const defaults = { server: home, mode: "75", prizes75: null, prizes90: null, auto: false, globe: false, diagonal: true, mark: true, call: false, interval: 8, voice: "letter" };
 const prefs = { ...defaults, ...JSON.parse((await store.get("prefs")) ?? "{}") };
 // O orquestrador é sempre o de `home`; só o passe pode vir junto, e quem o guarda é a página inicial.
 if (!home || !pass(prefs.server) || new URL(prefs.server).origin !== new URL(home).origin) prefs.server = home;
@@ -29,7 +29,7 @@ session = new Session({
   on: {
     view(v) { view = v; redraw(); toTv(); },
     // Mudar as configurações antes da primeira bola refaz a mesma partida: já foi anunciada.
-    event(e) { if (e.k !== "new" || e.game !== view?.game?.id) announce(e, e.mode ?? view.game.mode, prefs.voice); },
+    event(e) { if (e.k !== "new" || e.game !== view?.game?.id) announce(e, e.mode ?? view.game.mode, prefs.voice, view?.game?.call); },
     notice: toast,
     scanned: ({ grid, unread }) => grid ? edit(grid, unread) : toast("Não achei a cartela. Enquadre só ela, de cima, com boa luz.", false),
     looked: result,
@@ -68,6 +68,7 @@ function draw() {
   // Não troca a tela debaixo de quem está digitando ou arrastando.
   if (app.dataset.tab === tab && app.contains(document.activeElement) && document.activeElement.matches("input")) return;
   app.dataset.tab = tab;
+  app.classList.toggle("play", tab === "mine" && !!view.me);
   app.replaceChildren(h("div.spread", {}, back(() => live() ? ask("O jogo fica parado até você voltar.", "Sair", leave) : leave()), castButton()),
     ...{ game: gameTab, mine: mineTab, cards: cardsTab, room: roomTab }[tab]().flat().filter(Boolean));
 }
@@ -103,13 +104,12 @@ function mineTab() {
   }
   const started = live() && g.drawn.length > 0;
   return [
-    h("div.spread", {}, h("h2", {}, headline(g)), h("span", {}, me.name)),
+    h("h2", {}, headline(g)),
     live() && now(g),
     live() && h("div.row", {}, next(g)),
     me.out && h("div.alert", { role: "status" }, live() ? "Você está de fora desta partida, mas segue no comando." : "Você vai pular a próxima partida, mas segue no comando."),
     ...(me.out ? [] : me.cards).map((c) => mine().card(c, g)),
     h("div.row", {},
-      !me.out && mine().autoMark(),
       !started && !me.out && h("button", { onclick: () => send("swap") }, "Trocar cartela"),
       h("button", { onclick: () => send("sit_out", { on: !me.out }) }, me.out ? "Voltar a jogar" : live() ? "Ficar de fora desta partida" : "Pular a próxima partida"),
       !started && h("button", { onclick: () => send("play", { name: null }) }, "Só comandar")),
@@ -159,7 +159,7 @@ function prizes() {
 }
 function start() {
   const { full, chosen, diagonal } = prizes();
-  send("new_game", { mode: prefs.mode, prizes: full ? [...chosen, "full"] : chosen, auto: prefs.auto, interval: prefs.interval, globe: prefs.globe, diagonal });
+  send("new_game", { mode: prefs.mode, prizes: full ? [...chosen, "full"] : chosen, auto: prefs.auto, interval: prefs.interval, globe: prefs.globe, diagonal, mark: prefs.mark, call: prefs.call });
 }
 
 /** O fim de uma partida e o começo da próxima. */
@@ -195,6 +195,10 @@ function settings() {
       others.map((p) => check(p === "line" && prefs.mode === "75" ? "Linha ou coluna" : PRIZES[p], chosen.includes(p), full || (chosen.length === 1 && chosen[0] === p), turn(p))),
       prefs.mode === "75" && check("A diagonal também vale", diagonal, full, (e) => set({ diagonal: e.target.checked })),
       check(PRIZES.full, full, false, turn("full"))),
+    h("div", {}, h("h2", {}, "Cartelas nos celulares"),
+      check("Marcar sozinho", prefs.mark, false, (e) => set({ mark: e.target.checked })),
+      check("Bingo automático", prefs.call, false, (e) => set({ call: e.target.checked })),
+      h("p", {}, prefs.call ? "O app avisa quem ganhou assim que a cartela fecha. As de papel você ainda confere." : "Quem fechar toca em “Bingo!” antes da próxima bola.")),
     h("div.stack", {},
       h("h2", {}, "Sorteio"),
       h("div.segment", {}, [[false, "O app sorteia"], [true, "Globo de verdade"]].map(([globe, name]) =>

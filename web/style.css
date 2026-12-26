@@ -45,7 +45,7 @@ label.check input { width: 22px; height: 22px; accent-color: var(--go); }
 .card table { width: 100%; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
 .card th { font-size: 22px; font-weight: 900; }
 .card th span { display: block; border-radius: 8px; background: var(--c); }
-.card td { padding: 0; }
+.card td { padding: 0; } .card td button { display: block; }
 .card td button { position: relative; width: 100%; min-height: 0; aspect-ratio: 1; padding: 0; border-radius: 8px; background: #e9eef5; font-weight: 800; font-size: clamp(17px, 6.4vw, 30px); font-variant-numeric: tabular-nums; }
 .card.m90 td button { font-size: clamp(14px, 4.2vw, 21px); aspect-ratio: .82; }
 .card td.void { background: #d5deea; border-radius: 8px; }
@@ -81,9 +81,19 @@ label.check input { width: 22px; height: 22px; accent-color: var(--go); }
 .install ol { margin: 0; padding-left: 1.3em; display: grid; gap: 6px; }
 .share svg { width: 22px; height: 22px; vertical-align: -5px; color: var(--go); }
 nav.tabs { position: fixed; inset: auto 0 0; display: flex; justify-content: center; gap: 6px; padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px); background: var(--deep); }
-nav.tabs button { flex: 1; max-width: 180px; background: none; color: var(--soft); }
+nav.tabs button { flex: 1 1 auto; max-width: 180px; padding-inline: 10px; white-space: nowrap; background: none; color: var(--soft); }
 nav.tabs button[aria-current=true] { background: var(--lift); color: var(--text); }
-main.tabbed { padding-bottom: calc(env(safe-area-inset-bottom) + 100px); }
+main.tabbed { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
+/* O que rola passa por baixo do relógio do iPhone. */
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top); background: var(--bg); z-index: 5; }
+/* Com a cartela na tela: bola, botão e cartela inteira de uma vez. */
+main.play { gap: 10px; padding-top: calc(env(safe-area-inset-top) + 6px); }
+main.play.tabbed { padding-bottom: calc(env(safe-area-inset-bottom) + 72px); }
+.play .now { gap: 12px; } .play .now .stack { gap: 4px; }
+.play .now .ball.huge { width: 72px; height: 72px; } .play .now .huge b { font-size: 36px; } .play .now .huge small { font-size: 13px; }
+.play .last { min-height: 36px; } .play .last .ball { width: 36px; height: 36px; } .play .last b { font-size: 16px; } .play .last small { font-size: 8px; }
+.play .card { padding: 8px 10px; } .play .card table { border-spacing: 4px 3px; }
+.play .m75 td button { aspect-ratio: auto; height: clamp(38px, 5.7dvh, 64px); }
 .edit { display: grid; gap: 4px; }
 .edit input { min-height: 46px; padding: 0; text-align: center; font-weight: 700; border-radius: 8px; }
 .edit input.unread { border-color: var(--go); } .edit input.bad { border-color: var(--bad); }
