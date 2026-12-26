@@ -2,13 +2,14 @@ import UIKit
 import WebKit
 
 /// A tela do app: a página inicial de `web/` e a ponte para o que só o aparelho faz.
-final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
+final class HostController: UIViewController, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
     private var web: WKWebView!
     private let speaker = Speaker()
     private lazy var sockets = Sockets { [weak self] id, text in self?.tell(["socket": ["id": id, "d": text as Any? ?? NSNull()]]) }
-    private lazy var tv = TVPanel(in: view)
     private lazy var camera = CardCamera(from: self)
     private lazy var scanner = CodeScanner(from: self)
+    private var watching: NSKeyValueObservation?
+    private var recovered = Date.distantPast
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
@@ -17,6 +18,7 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
         let config = Pages.configuration()
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "bingo")
         web = WKWebView(frame: view.bounds, configuration: config)
+        web.navigationDelegate = self
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.isOpaque = false
@@ -27,11 +29,20 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
         web.isInspectable = true
         rehearse()
         #endif
-        Caster.shared.changed = { [weak self] state, name in
-            if state == "on", Caster.page == nil { self?.tv.reset() }
-            self?.tell(["cast": ["state": state, "name": name]])
+        Caster.shared.changed = { [weak self] now in self?.tell(["cast": now]) }
+        web.load(URLRequest(url: Place.last))
+        watching = web.observe(\.url) { web, _ in MainActor.assumeIsolated { Place.save(web.url) } }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { Place.save(self?.web.url) }
         }
-        web.load(URLRequest(url: URL(string: "bingo://app/")!))
+    }
+
+    func webView(_: WKWebView, didCommit _: WKNavigation!) { sockets.reset() }
+
+    /// O iOS pode encerrar só a página, com o app aberto: a tela ficaria vazia. Se ela cair logo de novo, vai para o início.
+    func webViewWebContentProcessDidTerminate(_: WKWebView) {
+        web.load(URLRequest(url: recovered.timeIntervalSinceNow < -10 ? Place.last : Place.home))
+        recovered = .now
     }
 
     #if DEBUG
@@ -62,9 +73,8 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
         case "say": speaker.say(body["name"] as? String ?? "", now: body["now"] as? Bool ?? false)
         case "hush": speaker.hush()
         case "cast": Caster.shared.pick()
-        case "tv":
-            let view = body["view"] ?? NSNull(), invite = body["invite"] as? String
-            if Caster.page == nil { tv.show(view, invite: invite) } else { Caster.shared.send(["view": view, "invite": invite ?? NSNull()]) }
+        case "casting": return (Caster.shared.now, nil)
+        case "tv": Caster.shared.send(["view": body["view"] ?? NSNull(), "invite": body["invite"] ?? NSNull()])
         case "scan":
             guard await scanner.allowed() else { return (nil, "sem acesso à câmera") }
             return (await scanner.read() ?? NSNull(), nil)
@@ -79,6 +89,20 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
         default: return (nil, "comando desconhecido: \(cmd)")
         }
         return (NSNull(), nil)
+    }
+}
+
+/// Onde a pessoa estava, para o app reabrir na partida e não no início. Sair da sala leva ao início, que também é um lugar.
+enum Place {
+    static let home = URL(string: "bingo://app/")!
+    static var last: URL {
+        guard let at = UserDefaults.standard.object(forKey: "at") as? Date, at.timeIntervalSinceNow > -12 * 3600 else { return home }
+        return UserDefaults.standard.url(forKey: "place") ?? home
+    }
+    static func save(_ url: URL?) {
+        guard let url, url.scheme == home.scheme else { return }
+        UserDefaults.standard.set(url, forKey: "place")
+        UserDefaults.standard.set(Date.now, forKey: "at")
     }
 }
 

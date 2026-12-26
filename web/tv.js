@@ -1,7 +1,6 @@
-// Página da TV, em três usos:
+// Página da TV, em dois usos:
 //   tv.html#sala     em qualquer navegador de TV
 //   /tv              no Chromecast, com registro no Google; o iPhone manda cada mudança direto, pela rede da casa
-//   tv.html?image    dentro do app do iPhone, que chama show() e fotografa o painel
 import { Session, here, load } from "./engine.js";
 import { panel } from "./panel.js";
 import { $ } from "./ui.js";
@@ -33,14 +32,13 @@ function awake() {
   clearTimeout(rest);
   rest = setTimeout(() => video.pause(), 20 * 60_000);
 }
-window.show = show;
 show({ game: null });
 
 if (location.hash.length > 1) {
   const link = here();
   const session = new Session({ server: location.origin, on: { view: (v) => show(v, link) } });
   await session.start({ fn: "join", role: "tv", name: "TV", link });
-} else if (location.search !== "?image") {
+} else {
   await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: SDK, onload: ok, onerror: no })));
   const context = cast.framework.CastReceiverContext.getInstance();
   context.addCustomMessageListener(CHANNEL, ({ data }) => show(data.view, data.invite) && awake());

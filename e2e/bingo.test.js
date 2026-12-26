@@ -417,6 +417,8 @@ async function app(p, server) {
   await p.context().exposeFunction("device", ({ cmd, ...a }) => {
     if (cmd === "server") return server;
     if (cmd === "cast") p.askedTv = true;
+    if (cmd === "casting") return p.tv ?? { state: "none", name: "" };
+    if (cmd === "tv") (p.told ??= []).push(a);
     if (cmd === "scan") return p.qr ?? null;
     if (cmd === "load") return kept[a.key] ?? null;
     if (cmd === "save") kept[a.key] = a.value;
@@ -485,14 +487,55 @@ test("com o passe os convidados entram, e no fim do prazo caem", { timeout: 60_0
   await server.stop();
 });
 
+/** O lado do Google, de mentira: guarda quem escuta o canal do iPhone. */
+const google = (context) => context.route("https://www.gstatic.com/**", (r) => r.fulfill({ contentType: "text/javascript", body: `
+    window.cast = { framework: { CastReceiverContext: { getInstance: () => ({
+      addCustomMessageListener: (ns, fn) => (window.phone = (data) => fn({ data }), window.channel = ns),
+      start: (o) => (window.started = o) }) } } };` }));
+
+test("o app que reabre com a TV já ligada volta a mandar o jogo para ela", { timeout: 60_000 }, async () => {
+  const server = await serve();
+  const host = await page("chromium", "about:blank", { rtc: false });
+  await app(host, server.url);
+  await host.goto(`${server.url}/host.html`);
+  await press(button(host, "Começar"));
+  await press(button(host, "Sortear bola"));
+  await host.getByText("1 de 75 bolas").waitFor();
+  assert.equal(host.told, undefined);
+
+  // A TV ligou enquanto não havia página para ouvir o aviso.
+  host.tv = { state: "on", name: "Sala de estar" };
+  await host.reload();
+  await host.getByText("TV: Sala de estar").waitFor();
+  await host.waitForFunction(() => document.body.innerText.includes("1 de 75 bolas"));
+  assert.equal(host.told.at(-1).view.game.drawn.length, 1);
+  await press(button(host, "Sortear bola"));
+  await host.getByText("2 de 75 bolas").waitFor();
+  assert.equal(host.told.at(-1).view.game.drawn.length, 2);
+  await host.evaluate(() => window.native({ cast: { state: "none", name: "TV" } }));
+  await button(host, "Mostrar na TV").waitFor();
+
+  // E o aviso que chega antes de a sala abrir não quebra a tela.
+  await host.context().addInitScript(() => {
+    let heard;
+    Object.defineProperty(window, "native", { get: () => heard, set: (f) => { heard = f; if (String(f).includes("onTv")) f({ cast: { state: "busy", name: "TV" } }); } });
+  });
+  await host.reload();
+  await host.getByText("TV: Sala de estar").waitFor();
+  assert.deepEqual(host.errors, []);
+  await server.stop();
+});
+
 test("o QR Code com passe aparece grande na TV", { timeout: 60_000 }, async () => {
   const server = await serve();
-  const tv = await page("chromium", `${server.url}/tv.html?image`, { size: { width: 1280, height: 720 } });
-  await tv.waitForFunction(() => window.show);
+  const tv = await page("chromium", "about:blank", { size: { width: 1280, height: 720 } });
+  await google(tv.context());
+  await tv.goto(`${server.url}/tv`);
+  await tv.waitForFunction(() => window.started);
   const invite = `https://bingo-guest.net.aac.gd/enter#1.${"a".repeat(22)}.${"b".repeat(43)}?t=${ticket(3600)}`;
   const people = [], prizes = [{ prize: "line", winners: [] }];
   for (const [name, game] of [["tv-passe-espera", null], ["tv-passe-jogo", { id: 1, mode: "75", drawn: [7, 22, 61], prizes, over: false, auto: false, paused: false, interval: 8 }]]) {
-    await tv.evaluate(([view, invite]) => window.show(view, invite), [{ game, people, number: "12345678" }, invite]);
+    await tv.evaluate((m) => window.phone(m), { view: { game, people, number: "12345678" }, invite });
     assert.equal(await tv.getByText("1234 5678").count(), 0);
     await tv.screenshot({ path: `${shots}/${name}.png`, type: "png" });
     // Grande na espera; no jogo não cabe grande, então não aparece.
@@ -506,11 +549,7 @@ test("o QR Code com passe aparece grande na TV", { timeout: 60_000 }, async () =
 test("a página da TV no Chromecast desenha o que o iPhone manda, sem entrar na sala", { timeout: 60_000 }, async () => {
   const server = await serve();
   const context = await browsers.chromium.newContext({ viewport: { width: 1280, height: 720 } });
-  // O lado do Google, de mentira: guarda quem escuta o canal.
-  await context.route("https://www.gstatic.com/**", (r) => r.fulfill({ contentType: "text/javascript", body: `
-    window.cast = { framework: { CastReceiverContext: { getInstance: () => ({
-      addCustomMessageListener: (ns, fn) => (window.phone = (data) => fn({ data }), window.channel = ns),
-      start: (o) => (window.started = o) }) } } };` }));
+  await google(context);
   const tv = await context.newPage(), errors = [], sockets = [];
   tv.on("pageerror", (e) => errors.push(String(e)));
   tv.on("websocket", (w) => sockets.push(w.url()));

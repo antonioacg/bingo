@@ -77,6 +77,8 @@ function welcome() {
 function askName() {
   const name = nameField();
   app.replaceChildren(
+    // O app reabre onde estava: sem isto, não haveria como sair daqui.
+    native ? back(() => (location.href = location.pathname)) : "",
     h("h1", {}, "Bingo"),
     h("form.stack", {
       onsubmit(e) {

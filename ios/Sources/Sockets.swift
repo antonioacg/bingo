@@ -4,6 +4,8 @@ import Foundation
 @MainActor
 final class Sockets {
     private var tasks: [Int: URLSessionWebSocketTask] = [:]
+    /// Cada página conta os números do começo: o que era de uma não pode chegar à seguinte.
+    private var page = 0
     /// Texto recebido, ou `nil` quando a conexão acaba.
     private let heard: (Int, String?) -> Void
 
@@ -16,10 +18,12 @@ final class Sockets {
         let task = URLSession.shared.webSocketTask(with: request)
         tasks[id] = task
         task.resume()
+        let page = page
         Task {
-            while let message = try? await task.receive() {
+            while let message = try? await task.receive(), page == self.page {
                 if case .string(let text) = message { heard(id, text) }
             }
+            guard page == self.page else { return }
             close(id)
             heard(id, nil)
         }
@@ -27,4 +31,9 @@ final class Sockets {
 
     func send(_ id: Int, _ text: String) { tasks[id]?.send(.string(text)) { _ in } }
     func close(_ id: Int) { tasks.removeValue(forKey: id)?.cancel(with: .goingAway, reason: nil) }
+    /// A página que abriu as conexões não existe mais.
+    func reset() {
+        page += 1
+        for id in tasks.keys { close(id) }
+    }
 }

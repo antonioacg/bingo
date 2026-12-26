@@ -21,7 +21,7 @@
 	<key>NSCameraUsageDescription</key><string>Para ler o QR Code da sala e os números de uma cartela de papel.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Para achar o Chromecast e falar direto com os celulares da casa.</string>
 	<key>NSBonjourServices</key>
-	<array><string>_googlecast._tcp</string><string>_CC1AD845._googlecast._tcp</string></array>
+	<array><string>_googlecast._tcp</string><string>_114CC632._googlecast._tcp</string></array>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
 </dict>
