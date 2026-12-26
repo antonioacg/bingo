@@ -3,7 +3,7 @@
 //! Não faz E/S. Recebe entradas (`In`) e devolve ações (`Out`) para quem o hospeda executar, por isso
 //! roda igual no iPhone, no navegador, na TV e nos testes. Todos começam pelo relay; o anfitrião tenta
 //! uma conexão direta com cada um e o tráfego migra quando ela responde. Se ela cair, volta ao relay.
-use crate::cards::{self, Card};
+use crate::cards::{self, Card, Codes};
 use crate::crypto::{self, Room, b64, unb64, unb64_n};
 use crate::log::{Ingest, Log, Record, Signed};
 use crate::number;
@@ -124,6 +124,8 @@ pub enum In {
     /// Confere e, se valer, registra o prêmio.
     Award { code: Option<String>, grid: Option<Grid>, name: String },
     CardsPerPlayer { n: usize },
+    /// O sistema de código das cartelas da sala.
+    Codes { codes: Codes },
     Print { mode: Mode, count: usize },
     /// O anfitrião também joga, com este nome; sem nome, deixa de jogar.
     Play { name: Option<String> },
@@ -194,6 +196,8 @@ struct HostState {
     next_serial: u32,
     next_game: u32,
     per_player: usize,
+    #[serde(default)]
+    codes: Codes,
     /// Número da sala: 4 dígitos dados pelo orquestrador e 4 nossos.
     #[serde(default)]
     number: Option<String>,
@@ -293,7 +297,7 @@ impl Engine {
         let room = Room::new(Self::random(&mut rng), sk.verifying_key().to_bytes());
         let host = HostState {
             card_key: b64(&Self::random::<32>(&mut rng)),
-            next_serial: 1, next_game: 1, per_player: 1, number: None, players: BTreeMap::new(),
+            next_serial: 1, next_game: 1, per_player: 1, codes: Codes::default(), number: None, players: BTreeMap::new(),
         };
         let mut e = Self::build(Self::random(&mut rng), sk, Role::Host, name, room, rtc, now);
         e.host = Some(host);
@@ -493,6 +497,10 @@ impl Engine {
         unb64_n(&self.host.as_ref().unwrap().card_key).unwrap()
     }
 
+    fn codes(&self) -> Codes {
+        self.host.as_ref().unwrap().codes
+    }
+
     fn command(&mut self, input: In) {
         match input {
             In::NewGame { mode, prizes, auto, interval, globe, diagonal, mark, call } => {
@@ -557,9 +565,15 @@ impl Engine {
                 self.deal_all();
                 self.changed();
             }
+            In::Codes { .. } if self.playing() => self.notice("O código das cartelas só muda entre as partidas", false),
+            In::Codes { codes } => {
+                self.host.as_mut().unwrap().codes = codes;
+                self.deal_all();
+                self.changed();
+            }
             In::Print { mode, count } => {
-                let key = self.key();
-                let cards = self.serials(count.clamp(1, 200)).into_iter().map(|s| cards::card(&key, mode, s)).collect();
+                let (key, codes) = (self.key(), self.codes());
+                let cards = self.serials(count.clamp(1, 200)).into_iter().map(|s| cards::card(&key, mode, s, codes)).collect();
                 self.out.extend([Out::Print { cards }, Out::Save]);
             }
             // O anfitrião joga com as regras de todos: as cartelas dele são de um jogador como os outros.
@@ -621,9 +635,9 @@ impl Engine {
             return;
         }
         let Some(g) = self.log.state.clone().filter(|g| g.call) else { return };
-        let key = self.key();
+        let (key, codes) = (self.key(), self.codes());
         let playing = self.host.as_ref().unwrap().players.values().filter(|p| p.skip.game != g.id);
-        let all: Vec<_> = playing.flat_map(|p| p.serials.iter().map(|s| (p.name.clone(), cards::card(&key, g.mode, *s)))).collect();
+        let all: Vec<_> = playing.flat_map(|p| p.serials.iter().map(|s| (p.name.clone(), cards::card(&key, g.mode, *s, codes)))).collect();
         for (name, card) in all {
             // A mesma bola pode fechar mais de um prêmio na mesma cartela.
             while let Some(check) = self.log.state.as_ref().map(|g| g.verify(&name, &card.code, &card.grid)).filter(|c| c.ok) {
@@ -644,9 +658,17 @@ impl Engine {
             let code = format!("PAPEL-{}", crypto::hex(&crypto::digest(&grid.concat())[..3]).to_uppercase());
             return Ok(g.verify(name, &code, &grid));
         }
-        let card = cards::from_code(&self.key(), &code.unwrap_or_default()).ok_or("Código inválido: esta cartela não é desta sala")?;
-        if card.mode != g.mode {
-            return Err("Esta cartela é de outro tipo de bingo");
+        let code = code.unwrap_or_default();
+        match (cards::codes_of(&code).ok_or("Isso não é um código de cartela do Bingo")?, self.codes()) {
+            (Codes::Long, Codes::Short) => return Err("Esta cartela tem código longo, e a sala usa o curto. Os dois não se misturam"),
+            (Codes::Short, Codes::Long) => return Err("Esta cartela tem código curto, e a sala usa o longo. Os dois não se misturam"),
+            _ => {}
+        }
+        let card = cards::from_code(&self.key(), &code).ok_or("Código inválido: esta cartela não é desta sala")?;
+        match (card.mode, g.mode) {
+            (Mode::B90, Mode::B75) => return Err("Esta cartela é de 90 bolas, e a partida é de 75"),
+            (Mode::B75, Mode::B90) => return Err("Esta cartela é de 75 bolas, e a partida é de 90"),
+            _ => {}
         }
         Ok(g.verify(name, &card.code, &card.grid))
     }
@@ -667,7 +689,7 @@ impl Engine {
 
     /// Completa e envia as cartelas de um jogador. As mesmas voltam para quem reconecta.
     fn deal(&mut self, id: &str) {
-        let key = self.key();
+        let (key, codes) = (self.key(), self.codes());
         let mode = self.log.state.as_ref().map_or(Mode::B75, |g| g.mode);
         let Some(p) = self.host.as_ref().unwrap().players.get(id) else { return };
         let missing = self.host.as_ref().unwrap().per_player.saturating_sub(p.serials.len());
@@ -676,7 +698,7 @@ impl Engine {
         let p = host.players.get_mut(id).unwrap();
         p.serials.extend(extra);
         p.serials.truncate(host.per_player);
-        let (name, cards) = (p.name.clone(), p.serials.iter().map(|s| cards::card(&key, mode, *s)).collect());
+        let (name, cards) = (p.name.clone(), p.serials.iter().map(|s| cards::card(&key, mode, *s, codes)).collect());
         self.send(id, Msg::Welcome { name, cards });
     }
 
@@ -998,7 +1020,7 @@ impl Engine {
         if p.skip.game == g.id {
             return (false, "Você está de fora desta partida".into());
         }
-        let Some(card) = p.serials.iter().map(|s| cards::card(&key, g.mode, *s)).find(|c| c.code == code) else {
+        let Some(card) = p.serials.iter().map(|s| cards::card(&key, g.mode, *s, self.codes())).find(|c| c.code == code) else {
             return (false, "Essa cartela não é sua".into());
         };
         let check = g.verify(&p.name, code, &card.grid);
@@ -1138,9 +1160,10 @@ impl Engine {
             }));
             v["people"] = people.into();
             v["per_player"] = h.per_player.into();
+            v["codes"] = json!(h.codes);
             if let Some(p) = h.players.get(&self.id) {
                 let mode = self.log.state.as_ref().map_or(Mode::B75, |g| g.mode);
-                let cards: Vec<Card> = p.serials.iter().map(|s| cards::card(&self.key(), mode, *s)).collect();
+                let cards: Vec<Card> = p.serials.iter().map(|s| cards::card(&self.key(), mode, *s, h.codes)).collect();
                 v["me"] = json!({"name": p.name, "cards": cards, "out": p.skip.game == self.round()});
             }
         } else {

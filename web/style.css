@@ -138,5 +138,9 @@ dialog::backdrop { background: #050d18cc; }
   #sheet th { font-size: 26pt; font-weight: 900; }
   #sheet td { border: 1pt solid #000; text-align: center; font-weight: 800; font-size: 24pt; height: 15mm; }
   #sheet td.void { background: #ddd; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  #sheet p { font-size: 10pt; color: #000; padding-top: 2mm; }
+  #sheet .id { display: flex; align-items: center; justify-content: space-between; gap: 3mm; padding-top: 3mm; }
+  #sheet .id .qr { width: 17mm; flex: none; } #sheet .qr svg { border-radius: 0; } #sheet .qr path { fill: #000; }
+  #sheet p { font-size: 15pt; font-weight: 700; color: #000; }
+  /* As de 90 são largas e baixas: o código vai ao lado, e cabem quatro por folha. */
+  #sheet.m90 .paper { display: flex; gap: 4mm; align-items: center; } #sheet.m90 .id { flex-direction: column; padding: 0; }
 }

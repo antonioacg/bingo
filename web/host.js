@@ -1,6 +1,7 @@
 // Tela do anfitrião. Roda dentro do app do iPhone e também no navegador, aberta pela página inicial.
 import { call, expiry, load, pass, roomLink, Session } from "./engine.js";
-import { $, LETTERS, PRIZES, back, ball, calmly, columnOf, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
+import { $, back, ball, calmly, columnOf, h, headline, invitePanel, LETTERS, linkText, PRIZES, qr, stayAwake, tally, toast } from "./ui.js";
+import { canScan, scan } from "./scan.js";
 import { player } from "./card.js";
 import { board } from "./panel.js";
 import { announce, hush, unlock } from "./voice.js";
@@ -241,12 +242,15 @@ function castButton() {
 
 function cardsTab() {
   if (!view.game) return [h("h1", {}, "Cartelas"), h("p", {}, "Comece uma partida para conferir cartelas."), printing()];
-  const code = h("input", { type: "text", placeholder: "Código da cartela", autocapitalize: "characters", autocomplete: "off", maxlength: 11, "aria-label": "Código da cartela" });
+  const short = view.codes === "short";
+  const code = h("input", { type: "text", placeholder: short ? "Exemplo: 14-407" : "Código da cartela", inputmode: short ? "numeric" : "text", autocapitalize: "characters", autocomplete: "off", maxlength: 11, "aria-label": "Código da cartela" });
   return [
     h("h1", {}, "Conferir cartela"),
     h("div.stack", {},
-      native && h("button.go", { onclick: photo }, "Fotografar cartela"),
-      native && h("p", {}, "Serve para qualquer cartela de papel. Tire os marcadores de cima dos números antes da foto."),
+      canScan && h("button.go", { onclick: scanCard }, "Escanear o QR Code"),
+      canScan && h("p", {}, "Para as cartelas impressas aqui. Pode deixar os marcadores."),
+      native && h("button", { onclick: photo }, "Fotografar cartela"),
+      native && h("p", {}, "Para qualquer outra cartela de papel. Tire os marcadores de cima dos números antes da foto."),
       h("button", { onclick: () => edit(blank(), 0) }, "Digitar os números")),
     h("form.row", {
       onsubmit(e) { e.preventDefault(); code.blur(); checking = { code: code.value }; send("look", checking); },
@@ -255,10 +259,21 @@ function cardsTab() {
   ];
 }
 
+async function scanCard() {
+  const text = await scan().catch(() => toast("Sem acesso à câmera. Libere nos ajustes ou digite o código.", false));
+  if (!text) return;
+  checking = { code: text };
+  send("look", checking);
+}
+
+const CODES = { short: ["Código curto", "Exemplo: 14-407. Fácil de digitar e de ditar."], long: ["Código longo", "Exemplo: 0000E-9SX02. Quase impossível de inventar."] };
 function printing() {
   const mode = view.game?.mode ?? prefs.mode;
   const count = h("input", { type: "number", min: 1, max: 200, value: 12, "aria-label": "Quantidade de cartelas" });
+  const playing = live() && view.game.drawn.length > 0;
   return h("section.stack", {}, h("h2", {}, "Imprimir cartelas"),
+    h("div.segment", {}, Object.entries(CODES).map(([k, [name]]) => h("button", { "aria-pressed": String(view.codes === k), disabled: playing, onclick: () => send("codes", { codes: k }) }, name))),
+    h("p", {}, CODES[view.codes][1], playing ? " Só muda entre as partidas." : " Vale para a sala toda: cartela com o outro código é recusada."),
     h("form.row", { onsubmit(e) { e.preventDefault(); count.blur(); send("print", { mode, count: +count.value }); } },
       h("div", { style: "flex:0 1 110px" }, count), h("button", {}, `Imprimir para ${mode} bolas`)));
 }
@@ -355,7 +370,7 @@ function print(cards) {
   sheet.replaceChildren(...cards.map((c) => h("div.paper", {}, h("table", {},
     mode === "75" && h("thead", {}, h("tr", {}, [...LETTERS].map((l) => h("th", {}, l)))),
     h("tbody", {}, c.grid.map((row) => h("tr", {}, row.map((n) => (n ? h("td", {}, String(n)) : h("td.void", {}, "")))))),
-  ), h("p", {}, c.code))));
+  ), h("div.id", {}, qr(c.qr, "QR Code da cartela"), h("p", {}, c.code)))));
   native ? native("print") : window.print();
 }
 

@@ -897,3 +897,62 @@ test("com o bingo automático o app acha quem ganhou e avisa uma vez", { timeout
   assert.deepEqual(all.flatMap((p) => p.errors), []);
   await server.stop();
 });
+
+test("a cartela impressa é conferida pelo QR Code, e a de outro sistema é recusada", { timeout: 60_000 }, async () => {
+  const server = await serve();
+  const host = await page("chromium", "about:blank", { rtc: false });
+  await app(host, server.url);
+  await host.goto(`${server.url}/host.html`);
+  await press(button(host, "Começar"));
+  await press(button(host, "Cartelas"));
+  /** Imprime e lê, com o leitor do app, o QR Code da primeira cartela da folha. */
+  const sheet = async (name) => {
+    await press(button(host, "Imprimir para 75 bolas"));
+    await host.locator("#sheet .paper").nth(11).waitFor({ state: "attached" });
+    await host.pdf({ path: `${shots}/${name}.pdf`, preferCSSPageSize: true });
+    return host.evaluate(async () => {
+      const { call } = await import("./engine.js"), svg = document.querySelector("#sheet .qr svg").cloneNode(true);
+      const img = new Image(), pen = new OffscreenCanvas(480, 480).getContext("2d");
+      svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      svg.setAttribute("width", 300), svg.setAttribute("height", 300);
+      img.src = `data:image/svg+xml,${encodeURIComponent(svg.outerHTML)}`;
+      await img.decode();
+      pen.fillStyle = "#fff", pen.fillRect(0, 0, 480, 480), pen.drawImage(img, 90, 90);
+      const gray = Array.from(pen.getImageData(0, 0, 480, 480).data).filter((_, i) => i % 4 === 0).map((n) => String.fromCharCode(n)).join("");
+      return { code: document.querySelector("#sheet .paper p").textContent, qr: call("scan", { size: 480, gray: btoa(gray).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "") }).text };
+    });
+  };
+  const check = async (qr, text) => {
+    host.qr = qr;
+    await press(button(host, "Escanear o QR Code"));
+    await host.getByText(text).waitFor();
+  };
+  const short = await sheet("folha-curto");
+  assert.match(short.code, /^\d+-\d{3}$/);
+  assert.ok(short.qr.startsWith(`BINGO:${short.code}-`), short.qr);
+  await check(short.qr, "Ainda não fechou");
+  await press(button(host, "Fechar"));
+  // Digitado sem o traço, no teclado de números.
+  await host.getByLabel("Código da cartela").fill(short.code.replace("-", ""));
+  await press(button(host, "Conferir código"));
+  await host.getByText("Ainda não fechou").waitFor();
+  await press(button(host, "Fechar"));
+  await check(`${server.url}/#1.a.b`, "não é um código de cartela");
+
+  await press(button(host, "Código longo"));
+  await host.getByText("0000E-9SX02").waitFor();
+  await check(short.qr, "Esta cartela tem código curto");
+  await host.screenshot({ path: `${shots}/cartelas.png`, fullPage: true });
+  const long = await sheet("folha-longo");
+  assert.match(long.code, /^\w{5}-\w{5}$/);
+  await check(long.qr, "Ainda não fechou");
+  await press(button(host, "Fechar"));
+  // Com bola na mesa, não muda mais.
+  await press(button(host, "Jogo"));
+  await press(button(host, "Sortear bola"));
+  await press(button(host, "Cartelas"));
+  await host.getByText("Só muda entre as partidas.").waitFor();
+  assert.equal(await button(host, "Código curto").isDisabled(), true);
+  assert.deepEqual(host.errors, []);
+  await server.stop();
+});

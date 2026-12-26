@@ -1,5 +1,5 @@
 //! Leitura de cartelas de papel.
-use bingo_core::cards::card;
+use bingo_core::cards::{Codes, card};
 use bingo_core::photo::{Text, UNKNOWN, read, valid};
 use bingo_core::rules::{Grid, Mode};
 
@@ -60,7 +60,7 @@ fn qualquer_giro_e_perspectiva() {
     for s in 0..24u32 {
         let (angle, tilt) = (s as f64 * std::f64::consts::PI / 12.0, 0.12 * (s % 3) as f64 - 0.12);
         for mode in [Mode::B75, Mode::B90] {
-            let g = card(&[1; 32], mode, s).grid;
+            let g = card(&[1; 32], mode, s, Codes::Long).grid;
             assert_eq!(read(mode, &[shot(&g, angle, tilt, |_, _| false)]), Some((g, 0)), "giro {s}");
         }
     }
@@ -69,7 +69,7 @@ fn qualquer_giro_e_perspectiva() {
 #[test]
 fn numeros_cobertos_ficam_em_aberto_no_lugar_certo() {
     for s in 0..20u32 {
-        let g = card(&[2; 32], Mode::B75, s).grid;
+        let g = card(&[2; 32], Mode::B75, s, Codes::Long).grid;
         // Uma linha inteira e uma diagonal cobertas por feijões.
         let line = 1 + (s as usize % 3);
         let skip = |r: usize, c: usize| r == line || r == c;
@@ -94,7 +94,7 @@ fn foto_sem_cartela_nao_vira_cartela() {
 
 #[test]
 fn correcao_a_mao_e_validada() {
-    let g = card(&[1; 32], Mode::B75, 3).grid;
+    let g = card(&[1; 32], Mode::B75, 3, Codes::Long).grid;
     assert!(valid(Mode::B75, &g));
     for (r, c, n) in [(0, 0, 16), (0, 0, g[1][0]), (0, 0, 0), (2, 2, 40), (4, 4, 76)] {
         let mut bad = g.clone();

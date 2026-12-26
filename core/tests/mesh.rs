@@ -760,3 +760,39 @@ fn bingo_sozinho_acha_todos_os_ganhadores() {
     }
     assert!(ties > 0, "nenhum empate para conferir");
 }
+
+#[test]
+fn cartelas_de_sistemas_diferentes_nao_se_misturam() {
+    let mut n = party(80);
+    let sheet = |n: &mut Net, mode: &str| {
+        n.cmd("host", json!({"op": "print", "mode": mode, "count": 1}));
+        n.nodes["host"].out.iter().rev().find_map(|o| if let Out::Print { cards } = o { Some(cards[0].clone()) } else { None }).unwrap()
+    };
+    let refused = |n: &mut Net, code: &str| {
+        n.nodes.get_mut("host").unwrap().out.clear();
+        n.cmd("host", json!({"op": "look", "code": code}));
+        n.nodes["host"].out.iter().find_map(|o| if let Out::Notice { text, ok: false } = o { Some(text.clone()) } else { None })
+    };
+    let (short, ninety) = (sheet(&mut n, "75"), sheet(&mut n, "90"));
+    assert_eq!((refused(&mut n, &short.code), refused(&mut n, &short.qr)), (None, None));
+    assert!(refused(&mut n, &ninety.code).unwrap().contains("é de 90 bolas"));
+    assert!(refused(&mut n, "https://x.example/#1.a.b").unwrap().contains("não é um código de cartela"));
+
+    // Com bola na mesa o sistema não muda; entre partidas muda, com as mesmas cartelas nos celulares.
+    n.balls(1);
+    n.cmd("host", json!({"op": "codes", "codes": "long"}));
+    assert_eq!(n.view("host")["codes"], "short");
+    n.cmd("host", json!({"op": "end"}));
+    let before = n.view("Bia")["cards"][0].clone();
+    n.cmd("host", json!({"op": "codes", "codes": "long"}));
+    n.new_game();
+    n.run(300);
+    let after = n.view("Bia")["cards"][0].clone();
+    assert_eq!((n.view("host")["codes"].clone(), &before["grid"]), (json!("long"), &after["grid"]));
+    assert_ne!(before["code"], after["code"]);
+    let long = sheet(&mut n, "75");
+    assert_eq!(refused(&mut n, &long.code), None);
+    assert!(refused(&mut n, &short.qr).unwrap().contains("código curto"));
+    n.cmd("host", json!({"op": "codes", "codes": "short"}));
+    assert!(refused(&mut n, &long.qr).unwrap().contains("código longo"));
+}

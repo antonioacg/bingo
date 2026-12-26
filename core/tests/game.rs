@@ -1,5 +1,5 @@
 //! Regras, cartelas e criptografia.
-use bingo_core::cards::{MAX_SERIAL, card, from_code};
+use bingo_core::cards::{Codes, MAX_SERIAL, card, codes_of, from_code};
 use bingo_core::crypto::{Room, peer_id};
 use bingo_core::rules::*;
 use std::collections::HashSet;
@@ -18,7 +18,7 @@ fn game(mode: Mode, drawn: &[u8]) -> Game {
 #[test]
 fn cartelas_de_75_seguem_o_formato() {
     for s in 0..2000 {
-        let g = card(&KEY, Mode::B75, s).grid;
+        let g = card(&KEY, Mode::B75, s, Codes::Long).grid;
         assert_eq!((g.len(), g[2][2]), (5, 0));
         for c in 0..5u8 {
             let col: HashSet<u8> = g.iter().map(|r| r[c as usize]).filter(|n| *n != 0).collect();
@@ -31,7 +31,7 @@ fn cartelas_de_75_seguem_o_formato() {
 #[test]
 fn cartelas_de_90_seguem_o_formato() {
     for s in 0..2000 {
-        let g = card(&KEY, Mode::B90, s).grid;
+        let g = card(&KEY, Mode::B90, s, Codes::Long).grid;
         assert!(g.len() == 3 && g.iter().all(|r| r.iter().filter(|n| **n != 0).count() == 5));
         let mut all = HashSet::new();
         for c in 0..9 {
@@ -49,7 +49,7 @@ fn cartelas_de_90_seguem_o_formato() {
 fn todo_numero_aparece_com_frequencia_parecida() {
     let mut count = [0u32; 76];
     for s in 0..15_000 {
-        card(&KEY, Mode::B75, s).grid.concat().iter().for_each(|n| count[*n as usize] += 1);
+        card(&KEY, Mode::B75, s, Codes::Long).grid.concat().iter().for_each(|n| count[*n as usize] += 1);
     }
     // Esperado 5000 por número (4000 na coluna N).
     for n in 1..=75 {
@@ -62,9 +62,15 @@ fn todo_numero_aparece_com_frequencia_parecida() {
 fn codigo_refaz_a_mesma_cartela_mesmo_mal_digitado() {
     let mut codes = HashSet::new();
     for mode in [Mode::B75, Mode::B90] {
-        for s in [0, 1, 2, 999, MAX_SERIAL - 1] {
-            let c = card(&KEY, mode, s);
+        let long = [0, 1, 2, 999, MAX_SERIAL - 1].map(|s| (s, Codes::Long));
+        let short = [1, 2, 10, 999, 999_999].map(|s| (s, Codes::Short));
+        for (s, kind) in long.into_iter().chain(short) {
+            let c = card(&KEY, mode, s, kind);
             assert!(codes.insert(c.code.clone()));
+            // O formato diz o sistema, digitado ou no QR Code, e a cartela é a mesma nos dois.
+            assert_eq!((codes_of(&c.code), codes_of(&c.qr)), (Some(kind), Some(kind)));
+            assert_eq!(from_code(&KEY, &c.qr), Some(c.clone()));
+            assert_eq!(c.grid, card(&KEY, mode, s, Codes::Long).grid);
             assert_eq!(from_code(&KEY, &c.code), Some(c.clone()));
             let sloppy = c.code.to_lowercase().replace('-', " ").replace('0', "o").replace('1', "l");
             assert_eq!(from_code(&KEY, &sloppy), Some(c));
@@ -74,7 +80,7 @@ fn codigo_refaz_a_mesma_cartela_mesmo_mal_digitado() {
 
 #[test]
 fn codigo_inventado_ou_de_outra_sala_nao_vale() {
-    let code = card(&KEY, Mode::B75, 5).code;
+    let code = card(&KEY, Mode::B75, 5, Codes::Long).code;
     assert_eq!(from_code(&[8; 32], &code), None);
     for bad in ["", "AAAAA", "AAAAA-AAAAA-A", "ÇÇÇÇÇ-ÇÇÇÇÇ", "UUUUU-UUUUU"] {
         assert_eq!(from_code(&KEY, bad), None, "{bad}");
@@ -91,8 +97,26 @@ fn codigo_inventado_ou_de_outra_sala_nao_vale() {
 }
 
 #[test]
+fn codigo_curto_tem_um_so_final_certo_e_diz_o_tipo_de_bingo() {
+    for s in 1..40 {
+        let both = [Mode::B75, Mode::B90].map(|m| card(&KEY, m, s, Codes::Short));
+        let right: Vec<_> = (0..1000).filter_map(|n| from_code(&KEY, &format!("{s}-{n:03}"))).collect();
+        assert_eq!(right.len(), 2);
+        assert!(both.iter().all(|c| right.contains(c)));
+    }
+    // No QR Code a etiqueta inteira também tem de bater.
+    let qr = card(&KEY, Mode::B75, 14, Codes::Short).qr;
+    let last = if qr.ends_with('0') { "1" } else { "0" };
+    assert_eq!(from_code(&KEY, &format!("{}{last}", &qr[..qr.len() - 1])), None);
+    for bad in ["14", "407", "14-4070", "https://bingo.net.aac.gd/#1.a.b", "PAPEL-A1B2C3", "14-407-9SX"] {
+        assert_eq!(from_code(&KEY, bad), None, "{bad}");
+    }
+    assert_eq!(codes_of("https://bingo.net.aac.gd/#1.a.b"), None);
+}
+
+#[test]
 fn premios_de_75() {
-    let g = card(&KEY, Mode::B75, 1).grid;
+    let g = card(&KEY, Mode::B75, 1, Codes::Long).grid;
     let col: Vec<u8> = g.iter().map(|r| r[0]).collect();
     let diag: Vec<u8> = (0..5).map(|i| g[i][i]).filter(|n| *n != 0).collect();
     let row: Vec<u8> = g[2].iter().copied().filter(|n| *n != 0).collect();
@@ -108,7 +132,7 @@ fn premios_de_75() {
 
 #[test]
 fn premios_de_90_contam_so_linhas_horizontais() {
-    let g = card(&KEY, Mode::B90, 1).grid;
+    let g = card(&KEY, Mode::B90, 1, Codes::Long).grid;
     let rows: Vec<Vec<u8>> = g.iter().map(|r| r.iter().copied().filter(|n| *n != 0).collect()).collect();
     let col: Vec<u8> = g.iter().map(|r| r[4]).filter(|n| *n != 0).collect();
     assert_eq!(completed_at(Mode::B90, true, Prize::Line, &g, &col), None);
@@ -120,7 +144,7 @@ fn premios_de_90_contam_so_linhas_horizontais() {
 
 #[test]
 fn empate_so_na_mesma_bola() {
-    let (a, b) = (card(&KEY, Mode::B75, 1), card(&KEY, Mode::B75, 2));
+    let (a, b) = (card(&KEY, Mode::B75, 1, Codes::Long), card(&KEY, Mode::B75, 2, Codes::Long));
     let first = |c: &bingo_core::cards::Card| c.grid.iter().map(|r| r[0]).collect::<Vec<u8>>();
     let mut drawn = first(&a);
     drawn.extend(first(&b).into_iter().filter(|n| !drawn.contains(n)).collect::<Vec<_>>());
@@ -201,7 +225,7 @@ fn globo_ou_sorteio_do_app_vale_a_partida_inteira() {
 
 #[test]
 fn diagonal_so_vale_se_combinado() {
-    let g = card(&[7; 32], Mode::B75, 1).grid;
+    let g = card(&[7; 32], Mode::B75, 1, Codes::Long).grid;
     let diagonal: Vec<u8> = (0..5).map(|i| g[i][i]).filter(|n| *n != 0).collect();
     assert_eq!(completed_at(Mode::B75, true, Prize::Line, &g, &diagonal), Some(4));
     assert_eq!(completed_at(Mode::B75, false, Prize::Line, &g, &diagonal), None);

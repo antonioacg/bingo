@@ -34,9 +34,9 @@ export function ball(mode, n, size = "") {
 export const tally = (g) => `${g.drawn.length} de ${g.mode} bolas${g.globe ? " · globo de verdade" : ""}`;
 export const spoken = (mode, n) => (mode === "75" ? `${LETTERS[columnOf(mode, n)]} ${n}` : String(n));
 
-export function qr(text) {
+export function qr(text, label = "QR Code do convite") {
   const { size, path } = call("qr", { text });
-  const box = h("div.qr", { role: "img", "aria-label": "QR Code do convite" });
+  const box = h("div.qr", { role: "img", "aria-label": label });
   box.innerHTML = `<svg viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${path}" fill="#0c1c31"/></svg>`;
   return box;
 }
