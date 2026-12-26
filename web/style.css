@@ -29,7 +29,7 @@ input[type=range] { width: 100%; accent-color: var(--go); }
 label.field { display: grid; gap: 6px; font-weight: 600; }
 label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 label.check input { width: 22px; height: 22px; accent-color: var(--go); }
-.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .row > button { flex: 1 1 auto; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .row > button { flex: 1 1 auto; } .row > .check { margin-right: 14px; }
 .spread { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .stack { display: grid; gap: 12px; }
 
