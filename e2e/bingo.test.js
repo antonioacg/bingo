@@ -382,8 +382,10 @@ test("um convidado fica de fora de uma partida e volta na seguinte", { timeout: 
 const ticket = (seconds) => ["{\"alg\":\"ES256\"}", JSON.stringify({ aud: "bingo", exp: Math.floor(Date.now() / 1000) + seconds })].map((x) => Buffer.from(x).toString("base64url")).join(".") + "." + "s".repeat(86);
 
 /** Imita a entrada do homelab: tudo pede passe, no cookie ou no cabeçalho, menos `/enter`, que troca um pelo outro. */
-async function gate(port) {
+/** A entrada. `house` é a origem de quem está em casa e não precisa de passe. */
+async function gate(port, house) {
   const known = (req) => {
+    if (house && req.headers.origin === house) return true;
     const t = req.headers.authorization?.replace("Bearer ", "") ?? req.headers.cookie?.match(/bingo_guest=([^;]+)/)?.[1];
     return !!t?.endsWith("s".repeat(86)) && JSON.parse(Buffer.from(t.split(".")[1], "base64url")).exp * 1000 > Date.now();
   };
@@ -432,9 +434,9 @@ async function app(p, server) {
 
 test("com o passe os convidados entram, e no fim do prazo caem", { timeout: 60_000 }, async () => {
   const server = await serve();
-  const door = await gate(server.port);
+  const door = await gate(server.port, server.url);
   const host = await page("chromium", "about:blank", { rtc: false });
-  await app(host, server.url);
+  await app(host, door);
   await host.goto(`${server.url}/host.html`);
   await press(button(host, "Mostrar na TV"));
   assert.equal(host.askedTv, true);
@@ -442,10 +444,17 @@ test("com o passe os convidados entram, e no fim do prazo caem", { timeout: 60_0
   await host.getByText("Ligado", { exact: true }).waitFor();
   assert.equal(await host.locator(".number").count(), 1);
 
-  // O anfitrião cola o passe e os convites passam a levá-lo.
+  // O anfitrião escaneia o passe na página inicial e os convites passam a levá-lo. De outro endereço ou vencido, não.
+  await press(button(host, "Voltar ao início"));
+  for (const [qr, text] of [["https://outro.exemplo/enter#?t=x", "Essa sala é de outro endereço"], [`${door}/enter#?t=${ticket(-1)}`, "O prazo desse QR Code acabou"]]) {
+    host.qr = qr;
+    await press(button(host, "Escanear o QR Code"));
+    await host.getByText(text).waitFor();
+  }
   const pass = ticket(16);
-  await host.getByLabel("Endereço do orquestrador").fill(`${door}/enter#?t=${pass}`);
-  await press(button(host, "Salvar endereço"));
+  host.qr = `${door}/enter#?t=${pass}`;
+  await press(button(host, "Escanear o QR Code"));
+  await press(button(host, "Sala"));
   await host.getByText("O convite vale até").waitFor();
   await host.getByText("Ligado", { exact: true }).waitFor();
   // De fora, o número sozinho não passa pela entrada: não aparece.
@@ -590,21 +599,14 @@ test("o Bingo instalado abre pela página inicial e joga sem rede, e a versão n
   rmSync(web, { recursive: true });
 });
 
-test("no navegador, o anfitrião cola o passe e convida quem está fora de casa", { timeout: 60_000 }, async () => {
+test("no navegador, o anfitrião abre o passe e convida quem está fora de casa", { timeout: 60_000 }, async () => {
   const server = await serve(), door = await gate(server.port), pass = ticket(3600);
   const context = await browsers.webkit.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   await context.addCookies([{ name: "bingo_guest", value: ticket(3000), url: door }]);
   const host = await context.newPage();
   host.touch = true;
-  await host.goto(`${door}/host.html`);
+  await host.goto(`${door}/enter#?t=${pass}`);
   await press(button(host, "Sala"));
-  await host.getByText("Ligado", { exact: true }).waitFor();
-  const field = host.getByLabel("Endereço do orquestrador");
-  await field.fill("https://outro.exemplo/enter#?t=x");
-  await press(button(host, "Salvar endereço"));
-  await host.getByText("Aqui o endereço precisa começar com").waitFor();
-  await field.fill(`${door}/enter#?t=${pass}`);
-  await press(button(host, "Salvar endereço"));
   await host.getByText("O convite vale até").waitFor();
   await host.getByText("Ligado", { exact: true }).waitFor();
   assert.equal((await context.cookies()).find((c) => c.name === "bingo_guest").value, pass);
@@ -662,7 +664,7 @@ test("o anfitrião joga com a própria cartela, e no sorteio do app ninguém esc
   // Não conta como convidado na lista da sala.
   await press(button(host, "Sala"));
   // Nas conexões o anfitrião aparece uma vez, com o nome com que joga.
-  assert.deepEqual(await host.locator(".people li").filter({ hasText: "Antônio" }).allTextContents(), ["Antônio (você)Ligado"]);
+  assert.deepEqual(await host.locator(".people li").filter({ hasText: "Antônio" }).allTextContents(), ["Antônio (anfitrião)Ligado"]);
   assert.deepEqual(all.flatMap((p) => p.errors), []);
   await server.stop();
 });

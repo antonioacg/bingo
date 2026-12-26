@@ -7,9 +7,7 @@ import { canScan, scan } from "./scan.js";
 import { $, back, ball, calmly, h, headline, invitePanel, linkText, stayAwake, tally, toast } from "./ui.js";
 
 const app = $("#app");
-// No app vale o endereço que o anfitrião salvou; o passe é só para os convites dele.
-const saved = native && JSON.parse((await store.get("prefs")) ?? "{}").server;
-const server = saved && !pass(saved) ? saved : home;
+const server = home;
 const link = here(server);
 await load();
 const { room } = call("room", { link });
@@ -18,6 +16,13 @@ addEventListener("hashchange", () => location.reload());
 let view, session, mine;
 
 const nameField = () => h("input", { type: "text", maxlength: 24, value: memory.get("name", ""), autocomplete: "given-name", required: true });
+
+/** O passe de quem comanda: o link da entrada sem sala nenhuma. Guarda e abre a sala da pessoa, que convida com ele. */
+const hosting = (url) => new URL(url).hash.startsWith("#?t=");
+async function host(url) {
+  await store.set("prefs", JSON.stringify({ ...JSON.parse((await store.get("prefs")) ?? "{}"), server: url }));
+  location.replace("host.html");
+}
 
 /** A página inicial, sem convite na mão: entra pelo número que aparece na TV ou comanda o jogo. */
 function welcome() {
@@ -32,8 +37,10 @@ function welcome() {
   const follow = async () => {
     const text = await scan().catch(() => toast("Sem acesso à câmera. Libere nos ajustes ou digite o número da sala.", false));
     if (!text) return;
-    if (!URL.canParse(text) || !call("room", { link: text }).room) return toast("Esse QR Code não é de uma sala do Bingo.", false);
+    if (!URL.canParse(text) || !(hosting(text) || call("room", { link: text }).room)) return toast("Esse QR Code não é de uma sala do Bingo.", false);
     if (new URL(text).origin !== new URL(server).origin) return toast("Essa sala é de outro endereço. Abra o QR Code com a câmera do celular.", false);
+    if (expiry(text) < Date.now()) return toast("O prazo desse QR Code acabou. Peça outro.", false);
+    if (native && hosting(text)) return host(text);
     if (name.value.trim()) {
       memory.set("name", name.value.trim());
       memory.set("enter", true);
@@ -145,6 +152,7 @@ function popup(content, every) {
   box.showModal();
 }
 
-if (!room) welcome();
+if (hosting(link)) host(link);
+else if (!room) welcome();
 else if (localStorage.getItem(`bingo/room/${room}`) || memory.get("enter")) enter(memory.get("name", ""));
 else askName();
