@@ -21,6 +21,8 @@ a.button { display: inline-grid; place-items: center; flex: 1 1 auto; border-rad
 button.tv-pick { display: inline-flex; align-items: center; gap: 9px; padding-inline: 14px; flex: none; } .tv-pick span { max-width: 44vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cast { display: flex; } .cast svg { width: 24px; height: 24px; }
 button.plain { background: none; color: var(--soft); padding-inline: 8px; }
+button.back { color: var(--text); padding-left: 0; }
+video.scan { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 14px; background: #000; }
 :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
 input[type=text], input[type=url], input[type=number] { width: 100%; min-height: 48px; padding: 11px 14px; border-radius: 12px; border: 2px solid var(--line); background: var(--deep); }
 input[type=range] { width: 100%; accent-color: var(--go); }

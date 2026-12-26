@@ -8,6 +8,7 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
     private lazy var sockets = Sockets { [weak self] id, text in self?.tell(["socket": ["id": id, "d": text as Any? ?? NSNull()]]) }
     private lazy var tv = TVPanel(in: view)
     private lazy var camera = CardCamera(from: self)
+    private lazy var scanner = CodeScanner(from: self)
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
@@ -64,6 +65,9 @@ final class HostController: UIViewController, WKScriptMessageHandlerWithReply {
         case "tv":
             let view = body["view"] ?? NSNull(), invite = body["invite"] as? String
             if Caster.page == nil { tv.show(view, invite: invite) } else { Caster.shared.send(["view": view, "invite": invite ?? NSNull()]) }
+        case "scan":
+            guard await scanner.allowed() else { return (nil, "sem acesso à câmera") }
+            return (await scanner.read() ?? NSNull(), nil)
         case "photo":
             guard let image = await camera.take() else { return (NSNull(), nil) }
             return (await Task.detached { CardReader.read(image) }.value, nil)
