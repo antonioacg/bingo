@@ -94,6 +94,10 @@ dialog::backdrop { background: #050d18cc; }
 
 /* Painel da TV: 16:9, com folga para TVs que cortam as bordas. */
 .tv { position: relative; font-size: 1vw; width: 100vw; height: 100vh; padding: 3em 4em; display: grid; grid-template: auto 1fr auto / 27em 1fr; gap: 1.6em 3.5em; overflow: hidden; background: var(--bg); }
+.backdrop { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; }
+/* Anda uns pontos de tempos em tempos, para não marcar telas OLED. */
+.alive #app { position: relative; animation: drift 480s step-end infinite; } .alive .tv { background: none; }
+@keyframes drift { 0% { transform: none; } 25% { transform: translate(.6vw, .5vh); } 50% { transform: translate(0, 1vh); } 75% { transform: translate(-.6vw, .5vh); } }
 .tv .headline { grid-column: 1 / -1; font-size: 3.4em; font-weight: 800; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tv .join { position: absolute; top: 1.6em; right: 4em; width: 11.4em; }
 .tv .headline.won { color: var(--go); }

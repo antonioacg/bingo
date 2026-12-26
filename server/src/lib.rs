@@ -142,7 +142,7 @@ fn worker(web: &std::path::Path) -> String {
     for f in &files {
         hash = hash.chain_update(f).chain_update(std::fs::read(web.join(f)).unwrap_or_default());
     }
-    files.retain(|f| !["tv.html", "tv.js", "sw.js"].contains(&f.as_str()));
+    files.retain(|f| !["tv.html", "tv.js", "tv.mp4", "sw.js"].contains(&f.as_str()));
     // A página inicial é pedida pela pasta, não pelo nome do arquivo.
     files.iter_mut().filter(|f| *f == "index.html").for_each(|f| *f = "./".into());
     let code = std::fs::read_to_string(web.join("sw.js")).unwrap_or_default();
